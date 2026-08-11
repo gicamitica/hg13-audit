@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from .config import settings
+from .config import reveal_secret, settings
 
 
 @dataclass(slots=True, frozen=True)
@@ -21,7 +21,7 @@ class JupiterQuote:
 class JupiterClient:
     @property
     def configured(self) -> bool:
-        return bool(settings.jupiter_api_key)
+        return bool(reveal_secret(settings.jupiter_api_key))
 
     async def quote_exact_in(
         self,
@@ -31,7 +31,8 @@ class JupiterClient:
         amount_raw: int,
         slippage_pct: float | None = None,
     ) -> JupiterQuote:
-        if not settings.jupiter_api_key:
+        api_key = reveal_secret(settings.jupiter_api_key)
+        if not api_key:
             raise RuntimeError("PUMPBURST_JUPITER_API_KEY lipsește")
         slippage_pct = settings.slippage_pct if slippage_pct is None else slippage_pct
         params = {
@@ -42,7 +43,7 @@ class JupiterClient:
             "swapMode": "ExactIn",
             "restrictIntermediateTokens": "true",
         }
-        headers = {"x-api-key": settings.jupiter_api_key}
+        headers = {"x-api-key": api_key}
         url = settings.jupiter_api_url.rstrip("/") + "/swap/v1/quote"
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(url, params=params, headers=headers)
