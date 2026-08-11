@@ -7,8 +7,9 @@ DASHBOARD_HTML = r'''<!doctype html>
 <style>
 :root{color-scheme:dark;--bg:#0a0c10;--card:#11151b;--line:#222832;--text:#eef2f7;--muted:#8d98a8;--green:#27d17f;--red:#ff5c6c;--yellow:#f4c95d}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.wrap{max-width:1320px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:24px;font-weight:800}.sub{color:var(--muted);margin-top:3px}.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.chip{border:1px solid var(--line);background:var(--card);padding:8px 11px;border-radius:10px}.mode{color:var(--yellow);font-weight:800}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:18px}.title{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:800;font-size:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #1b2028;white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}tr:last-child td{border-bottom:0}.sym{font-weight:800}.muted{color:var(--muted)}.watch{color:var(--yellow)}.select{color:var(--green);font-weight:800}.reject{color:var(--red);font-weight:800}.reason{white-space:normal;min-width:280px}.empty{padding:28px;text-align:center;color:var(--muted)}.pnl.pos{color:var(--green)}.pnl.neg{color:var(--red)}
-@media(max-width:900px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;gap:14px;flex-direction:column}.chips{justify-content:flex-start}.card{overflow:auto}}
+.wrap{max-width:1450px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:24px;font-weight:800}.sub{color:var(--muted);margin-top:3px}.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.chip{border:1px solid var(--line);background:var(--card);padding:8px 11px;border-radius:10px}.mode{color:var(--yellow);font-weight:800}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:18px}.title{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:800;font-size:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.finance{display:grid;grid-template-columns:repeat(6,1fr);gap:0}.metric{padding:16px;border-right:1px solid var(--line)}.metric:last-child{border-right:0}.metric .k{color:var(--muted);font-size:12px;margin-bottom:6px}.metric .v{font-size:20px;font-weight:800}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #1b2028;white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}tr:last-child td{border-bottom:0}.sym{font-weight:800}.muted{color:var(--muted)}.watch{color:var(--yellow)}.select{color:var(--green);font-weight:800}.reject{color:var(--red);font-weight:800}.reason{white-space:normal;min-width:280px}.empty{padding:28px;text-align:center;color:var(--muted)}.pnl.pos{color:var(--green)}.pnl.neg{color:var(--red)}.scroll{overflow:auto}
+@media(max-width:1100px){.finance{grid-template-columns:repeat(3,1fr)}.metric:nth-child(3){border-right:0}}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;gap:14px;flex-direction:column}.chips{justify-content:flex-start}.card{overflow:auto}.finance{grid-template-columns:1fr 1fr}.metric:nth-child(odd){border-right:1px solid var(--line)}.metric:nth-child(even){border-right:0}}
 </style>
 </head>
 <body><main class="wrap">
@@ -16,6 +17,18 @@ DASHBOARD_HTML = r'''<!doctype html>
   <div><div class="brand">PumpBurst</div><div class="sub">Launch momentum · PAPER</div></div>
   <div class="chips"><div class="chip mode" id="mode">PAPER</div><div class="chip">Ora București: <b id="clock">—</b></div><div class="chip">Trade: <b id="size">—</b></div><div class="chip">P&L: <b id="pnl">$0.00</b></div></div>
 </div>
+
+<section class="card">
+  <div class="title">Situație financiară PAPER</div>
+  <div class="finance">
+    <div class="metric"><div class="k">Sold inițial</div><div class="v" id="startBalance">Nesetat</div></div>
+    <div class="metric"><div class="k">Cash disponibil</div><div class="v" id="cashBalance">—</div></div>
+    <div class="metric"><div class="k">Capital în poziții</div><div class="v" id="openCapital">$0.00</div></div>
+    <div class="metric"><div class="k">P&L realizat</div><div class="v pnl" id="realizedPnl">$0.00</div></div>
+    <div class="metric"><div class="k">Trade-uri W / L</div><div class="v" id="wl">0 / 0</div></div>
+    <div class="metric"><div class="k">Win rate</div><div class="v" id="winRate">—</div></div>
+  </div>
+</section>
 
 <section class="card">
   <div class="title">Meme noi apărute</div>
@@ -26,26 +39,55 @@ DASHBOARD_HTML = r'''<!doctype html>
   <section class="card"><div class="title">Alese de bot — și de ce</div><div id="selectedWrap"></div></section>
   <section class="card"><div class="title">Respinse — și de ce</div><div id="rejectedWrap"></div></section>
 </div>
+
+<section class="card">
+  <div class="title">Poziții deschise PAPER</div>
+  <div class="scroll" id="openWrap"></div>
+</section>
+
+<section class="card">
+  <div class="title">Istoric trade-uri PAPER — data și ora București</div>
+  <div class="scroll" id="tradesWrap"></div>
+</section>
 </main>
 <script>
-const money=n=>`$${Number(n||0).toFixed(2)}`;
+const money=n=>n===null||n===undefined?'—':`$${Number(n).toFixed(2)}`;
 const num=(n,d=1)=>Number(n||0).toFixed(d);
 const localTime=(s,tz='Europe/Bucharest')=>{try{return new Date(s).toLocaleTimeString('ro-RO',{timeZone:tz,hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}catch{return s||'—'}};
-function table(rows, kind){
+const localDateTime=(s,tz='Europe/Bucharest')=>{try{return new Date(s).toLocaleString('ro-RO',{timeZone:tz,hour12:false,day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}catch{return s||'—'}};
+function launchTable(rows, kind){
   if(!rows.length) return '<div class="empty">Încă nu sunt date.</div>';
   const body=rows.map(r=>`<tr><td class="sym">${r.symbol||'?'}</td><td>${(r.age_ms/1000).toFixed(1)}s</td><td>${num(r.price_change_pct)}%</td><td>${num(r.trades_per_sec)}</td><td>${num(r.net_flow_sol_per_sec,3)} SOL/s</td>${kind==='new'?`<td class="${String(r.decision).toLowerCase()}">${r.decision}</td>`:''}<td class="reason">${r.reason||'—'}</td></tr>`).join('');
   return `<table><thead><tr><th>MEME</th><th>AGE</th><th>MOVE</th><th>TX/S</th><th>NET FLOW</th>${kind==='new'?'<th>STATUS</th>':''}<th>DE CE</th></tr></thead><tbody>${body}</tbody></table>`;
 }
+function openTable(rows,tz){
+  if(!rows.length) return '<div class="empty">Nicio poziție PAPER deschisă.</div>';
+  const body=rows.map(r=>`<tr><td>${localDateTime(r.opened_utc,tz)}</td><td class="sym">${r.symbol}</td><td>${money(r.wallet_budget_usd)}</td><td>${Number(r.entry_fill_price).toPrecision(7)}</td><td>${num(r.entry_slippage_bps,0)} bps</td><td>${r.latency_ms} ms</td></tr>`).join('');
+  return `<table><thead><tr><th>BUY — DATA / ORA</th><th>MEME</th><th>INVESTIT</th><th>FILL BUY</th><th>SLIPPAGE</th><th>LATENCY</th></tr></thead><tbody>${body}</tbody></table>`;
+}
+function tradeTable(rows,tz){
+  if(!rows.length) return '<div class="empty">Niciun trade PAPER închis încă.</div>';
+  const body=rows.map(r=>{const cls=r.pnl_usd>=0?'pos':'neg';return `<tr><td>${localDateTime(r.opened_utc,tz)}</td><td>${localDateTime(r.closed_utc,tz)}</td><td class="sym">${r.symbol}</td><td>${money(r.total_entry_cost_usd)}</td><td>${money(r.net_exit_usd)}</td><td class="pnl ${cls}">${money(r.pnl_usd)}</td><td class="pnl ${cls}">${num(r.return_pct,2)}%</td><td>${(r.hold_ms/1000).toFixed(2)}s</td><td class="reason">${r.exit_reason}</td></tr>`}).join('');
+  return `<table><thead><tr><th>BUY — DATA / ORA</th><th>SELL — DATA / ORA</th><th>MEME</th><th>INVESTIT</th><th>ÎNCASAT NET</th><th>P&L NET</th><th>RETURN</th><th>HOLD</th><th>MOTIV SELL</th></tr></thead><tbody>${body}</tbody></table>`;
+}
 async function refresh(){
   try{
-    const r=await fetch('/api/dashboard',{cache:'no-store'}); const d=await r.json();
+    const r=await fetch('/api/dashboard',{cache:'no-store'}); const d=await r.json(); const f=d.financial||{};
     document.getElementById('mode').textContent=d.mode;
     document.getElementById('clock').textContent=localTime(d.now_utc,d.timezone);
     document.getElementById('size').textContent=money(d.trade_size_usd);
     const p=document.getElementById('pnl'); p.textContent=money(d.paper_pnl_usd); p.className='pnl '+(d.paper_pnl_usd>=0?'pos':'neg');
-    document.getElementById('newWrap').innerHTML=table(d.new,'new');
-    document.getElementById('selectedWrap').innerHTML=table(d.selected,'selected');
-    document.getElementById('rejectedWrap').innerHTML=table(d.rejected,'rejected');
+    document.getElementById('startBalance').textContent=f.starting_balance_usd==null?'Nesetat':money(f.starting_balance_usd);
+    document.getElementById('cashBalance').textContent=money(f.cash_balance_usd);
+    document.getElementById('openCapital').textContent=money(f.open_capital_usd);
+    const rp=document.getElementById('realizedPnl'); rp.textContent=money(f.realized_pnl_usd); rp.className='v pnl '+((f.realized_pnl_usd||0)>=0?'pos':'neg');
+    document.getElementById('wl').textContent=`${f.wins||0} / ${f.losses||0}`;
+    document.getElementById('winRate').textContent=f.win_rate_pct==null?'—':`${Number(f.win_rate_pct).toFixed(1)}%`;
+    document.getElementById('newWrap').innerHTML=launchTable(d.new,'new');
+    document.getElementById('selectedWrap').innerHTML=launchTable(d.selected,'selected');
+    document.getElementById('rejectedWrap').innerHTML=launchTable(d.rejected,'rejected');
+    document.getElementById('openWrap').innerHTML=openTable(d.open_positions,d.timezone);
+    document.getElementById('tradesWrap').innerHTML=tradeTable(d.closed_trades,d.timezone);
   }catch(e){document.getElementById('clock').textContent='API offline'}
 }
 refresh(); setInterval(refresh,1000);
