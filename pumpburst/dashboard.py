@@ -7,7 +7,7 @@ DASHBOARD_HTML = r'''<!doctype html>
 <style>
 :root{color-scheme:dark;--bg:#0a0c10;--card:#11151b;--line:#222832;--text:#eef2f7;--muted:#8d98a8;--green:#27d17f;--red:#ff5c6c;--yellow:#f4c95d}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.wrap{max-width:1450px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:24px;font-weight:800}.sub{color:var(--muted);margin-top:3px}.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.chip{border:1px solid var(--line);background:var(--card);padding:8px 11px;border-radius:10px}.mode{color:var(--yellow);font-weight:800}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:18px}.title{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:800;font-size:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.finance{display:grid;grid-template-columns:repeat(6,1fr);gap:0}.metric{padding:16px;border-right:1px solid var(--line)}.metric:last-child{border-right:0}.metric .k{color:var(--muted);font-size:12px;margin-bottom:6px}.metric .v{font-size:20px;font-weight:800}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #1b2028;white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}tr:last-child td{border-bottom:0}.sym{font-weight:800}.muted{color:var(--muted)}.watch{color:var(--yellow)}.select{color:var(--green);font-weight:800}.reject{color:var(--red);font-weight:800}.reason{white-space:normal;min-width:280px}.empty{padding:28px;text-align:center;color:var(--muted)}.pnl.pos{color:var(--green)}.pnl.neg{color:var(--red)}.scroll{overflow:auto}
+.wrap{max-width:1450px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:24px;font-weight:800}.sub{color:var(--muted);margin-top:3px}.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.chip{border:1px solid var(--line);background:var(--card);padding:8px 11px;border-radius:10px}.mode{color:var(--yellow);font-weight:800}.feed.connected{color:var(--green);font-weight:800}.feed.disconnected,.feed.stopped{color:var(--red);font-weight:800}.feed.starting,.feed.idle{color:var(--yellow);font-weight:800}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:18px}.title{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:800;font-size:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.finance{display:grid;grid-template-columns:repeat(6,1fr);gap:0}.metric{padding:16px;border-right:1px solid var(--line)}.metric:last-child{border-right:0}.metric .k{color:var(--muted);font-size:12px;margin-bottom:6px}.metric .v{font-size:20px;font-weight:800}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #1b2028;white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}tr:last-child td{border-bottom:0}.sym{font-weight:800}.muted{color:var(--muted)}.watch{color:var(--yellow)}.select{color:var(--green);font-weight:800}.reject{color:var(--red);font-weight:800}.reason{white-space:normal;min-width:280px}.empty{padding:28px;text-align:center;color:var(--muted)}.pnl.pos{color:var(--green)}.pnl.neg{color:var(--red)}.scroll{overflow:auto}
 @media(max-width:1100px){.finance{grid-template-columns:repeat(3,1fr)}.metric:nth-child(3){border-right:0}}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;gap:14px;flex-direction:column}.chips{justify-content:flex-start}.card{overflow:auto}.finance{grid-template-columns:1fr 1fr}.metric:nth-child(odd){border-right:1px solid var(--line)}.metric:nth-child(even){border-right:0}}
 </style>
@@ -15,13 +15,13 @@ DASHBOARD_HTML = r'''<!doctype html>
 <body><main class="wrap">
 <div class="top">
   <div><div class="brand">PumpBurst</div><div class="sub">Launch momentum · PAPER</div></div>
-  <div class="chips"><div class="chip mode" id="mode">PAPER</div><div class="chip">Ora București: <b id="clock">—</b></div><div class="chip">Trade: <b id="size">—</b></div><div class="chip">P&L: <b id="pnl">$0.00</b></div></div>
+  <div class="chips"><div class="chip mode" id="mode">PAPER</div><div class="chip feed idle" id="feedChip">FEED: <b id="feed">IDLE</b></div><div class="chip">Ora București: <b id="clock">—</b></div><div class="chip">Trade: <b id="size">—</b></div><div class="chip">P&L: <b id="pnl">$0.00</b></div></div>
 </div>
 
 <section class="card">
   <div class="title">Situație financiară PAPER</div>
   <div class="finance">
-    <div class="metric"><div class="k">Sold inițial</div><div class="v" id="startBalance">Nesetat</div></div>
+    <div class="metric"><div class="k">Sold inițial</div><div class="v" id="startBalance">—</div></div>
     <div class="metric"><div class="k">Cash disponibil</div><div class="v" id="cashBalance">—</div></div>
     <div class="metric"><div class="k">Capital în poziții</div><div class="v" id="openCapital">$0.00</div></div>
     <div class="metric"><div class="k">P&L realizat</div><div class="v pnl" id="realizedPnl">$0.00</div></div>
@@ -62,8 +62,8 @@ function launchTable(rows, kind){
 }
 function openTable(rows,tz){
   if(!rows.length) return '<div class="empty">Nicio poziție PAPER deschisă.</div>';
-  const body=rows.map(r=>`<tr><td>${localDateTime(r.opened_utc,tz)}</td><td class="sym">${r.symbol}</td><td>${money(r.wallet_budget_usd)}</td><td>${Number(r.entry_fill_price).toPrecision(7)}</td><td>${num(r.entry_slippage_bps,0)} bps</td><td>${r.latency_ms} ms</td></tr>`).join('');
-  return `<table><thead><tr><th>BUY — DATA / ORA</th><th>MEME</th><th>INVESTIT</th><th>FILL BUY</th><th>SLIPPAGE</th><th>LATENCY</th></tr></thead><tbody>${body}</tbody></table>`;
+  const body=rows.map(r=>`<tr><td>${localDateTime(r.opened_utc,tz)}</td><td class="sym">${r.symbol}</td><td>${money(r.wallet_budget_usd)}</td><td>${Number(r.entry_fill_price).toPrecision(7)}</td><td>${num(r.entry_slippage_bps,1)} bps</td><td>${r.latency_ms} ms</td></tr>`).join('');
+  return `<table><thead><tr><th>BUY — DATA / ORA</th><th>MEME</th><th>INVESTIT</th><th>FILL BUY</th><th>CURVE IMPACT</th><th>LATENCY</th></tr></thead><tbody>${body}</tbody></table>`;
 }
 function tradeTable(rows,tz){
   if(!rows.length) return '<div class="empty">Niciun trade PAPER închis încă.</div>';
@@ -72,12 +72,13 @@ function tradeTable(rows,tz){
 }
 async function refresh(){
   try{
-    const r=await fetch('/api/dashboard',{cache:'no-store'}); const d=await r.json(); const f=d.financial||{};
+    const r=await fetch('/api/dashboard',{cache:'no-store'}); const d=await r.json(); const f=d.financial||{}; const feed=d.feed||{};
     document.getElementById('mode').textContent=d.mode;
+    const feedStatus=String(feed.status||'idle').toLowerCase(); const fc=document.getElementById('feedChip'); fc.className=`chip feed ${feedStatus}`; fc.title=feed.error||''; document.getElementById('feed').textContent=`${feedStatus.toUpperCase()} · ${feed.events||0}`;
     document.getElementById('clock').textContent=localTime(d.now_utc,d.timezone);
     document.getElementById('size').textContent=money(d.trade_size_usd);
     const p=document.getElementById('pnl'); p.textContent=money(d.paper_pnl_usd); p.className='pnl '+(d.paper_pnl_usd>=0?'pos':'neg');
-    document.getElementById('startBalance').textContent=f.starting_balance_usd==null?'Nesetat':money(f.starting_balance_usd);
+    document.getElementById('startBalance').textContent=money(f.starting_balance_usd);
     document.getElementById('cashBalance').textContent=money(f.cash_balance_usd);
     document.getElementById('openCapital').textContent=money(f.open_capital_usd);
     const rp=document.getElementById('realizedPnl'); rp.textContent=money(f.realized_pnl_usd); rp.className='v pnl '+((f.realized_pnl_usd||0)>=0?'pos':'neg');
