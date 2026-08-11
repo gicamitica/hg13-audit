@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import uvicorn
 from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
@@ -8,6 +10,7 @@ from .config import settings
 from .control import trading_control
 from .dashboard import DASHBOARD_HTML
 from .demo import seed_demo
+from .entry_guard import run_pending_entry_guard
 from .runtime import PumpBurstRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
@@ -15,11 +18,12 @@ from .storage import SQLiteStore
 app = FastAPI(title="PumpBurst", version="0.1.0")
 pump_runtime = PumpBurstRuntime(runtime_state)
 store: SQLiteStore | None = None
+entry_guard_task: asyncio.Task | None = None
 
 
 @app.on_event("startup")
 async def startup() -> None:
-    global store
+    global store, entry_guard_task
     # Safety invariant: every process restart begins PAUSED.
     trading_control.stop()
     store = SQLiteStore(settings.db_path)
@@ -37,12 +41,21 @@ async def startup() -> None:
 
     if settings.market_feed_enabled:
         await pump_runtime.start()
+        entry_guard_task = asyncio.create_task(
+            run_pending_entry_guard(pump_runtime),
+            name="pumpburst-entry-guard",
+        )
     else:
         runtime_state.set_feed_status("disabled", None)
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
+    global entry_guard_task
+    if entry_guard_task is not None:
+        entry_guard_task.cancel()
+        await asyncio.gather(entry_guard_task, return_exceptions=True)
+        entry_guard_task = None
     if settings.mode == "PAPER" and not settings.demo and settings.market_feed_enabled:
         await pump_runtime.stop()
     if store is not None:
