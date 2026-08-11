@@ -31,6 +31,13 @@ class Settings(BaseSettings):
     # gives no exact threshold. 60s remains an explicit tunable implementation.
     migration_fresh_seconds: float = Field(default=60.0, gt=0)
 
+    # Pre-buy anti-rug gate added after PAPER observed near-total collapses.
+    # These checks do not introduce automatic exits; SELL remains manual.
+    prebuy_max_price_impact_pct: float = Field(default=5.0, ge=0, le=100)
+    prebuy_min_roundtrip_pct: float = Field(default=80.0, ge=0, le=100)
+    require_revoked_mint_authority: bool = True
+    require_revoked_freeze_authority: bool = True
+
     # Transcript scam filters.
     blacklisted_words: str = "scam,spacex,tesla,apple,google,microsoft,biden,obama,binance,coinbase"
     blacklisted_exact: str = "sol,soul,btc,eth,lp,test,airdrop"
