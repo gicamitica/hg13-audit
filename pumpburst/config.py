@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     mode: Literal["PAPER", "LIVE"] = "PAPER"
     display_timezone: str = "Europe/Bucharest"
     trade_size_usd: float = Field(default=50.0, gt=0)
+    paper_starting_balance_usd: float | None = Field(default=None, gt=0)
 
     # Configurable because venue fees can change. This is the bootstrap default.
     protocol_fee_pct: float = Field(default=1.25, ge=0)
