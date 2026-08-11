@@ -35,6 +35,11 @@ class LaunchView:
     price_acceleration_pct_s2: float = 0.0
     decision: Decision = Decision.WATCH
     reason: str = "collecting first samples"
+    source: str = "PUMPFUN"
+    creator: str | None = None
+    dev_token_count: int | None = None
+    migration_signature: str | None = None
+    pool_address: str | None = None
 
     def as_json(self) -> dict:
         value = asdict(self)
