@@ -7,15 +7,39 @@ from fastapi.responses import HTMLResponse
 from .config import settings
 from .dashboard import DASHBOARD_HTML
 from .demo import seed_demo
+from .runtime import PumpBurstRuntime
 from .state import runtime_state
+from .storage import SQLiteStore
 
 app = FastAPI(title="PumpBurst", version="0.1.0")
+pump_runtime = PumpBurstRuntime(runtime_state)
+store: SQLiteStore | None = None
 
 
 @app.on_event("startup")
-def startup() -> None:
-    if settings.demo and not runtime_state.launches:
-        seed_demo(runtime_state)
+async def startup() -> None:
+    global store
+    store = SQLiteStore(settings.db_path)
+    runtime_state.attach_store(store)
+
+    if settings.demo:
+        runtime_state.set_feed_status("demo", None)
+        if not runtime_state.launches:
+            seed_demo(runtime_state)
+        return
+
+    if settings.market_feed_enabled:
+        await pump_runtime.start()
+    else:
+        runtime_state.set_feed_status("disabled", None)
+
+
+@app.on_event("shutdown")
+async def shutdown() -> None:
+    if not settings.demo and settings.market_feed_enabled:
+        await pump_runtime.stop()
+    if store is not None:
+        store.close()
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -29,6 +53,9 @@ def health() -> dict:
         "ok": True,
         "mode": settings.mode,
         "timezone": settings.display_timezone,
+        "market_feed_enabled": settings.market_feed_enabled,
+        "feed_status": runtime_state.feed_status,
+        "feed_error": runtime_state.feed_error,
         "live_execution_enabled": False,
     }
 
