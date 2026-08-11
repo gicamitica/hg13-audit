@@ -24,6 +24,16 @@ class ProviderState:
     error: str | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class PrebuyRiskCheck:
+    decimals: int
+    entry_quote: JupiterQuote
+    exit_quote: JupiterQuote
+    entry_impact_pct: float
+    exit_impact_pct: float
+    roundtrip_pct: float
+
+
 class TranscriptMigrationRuntime:
     """Migration sniper described by the user-supplied transcript.
 
@@ -198,6 +208,110 @@ class TranscriptMigrationRuntime:
                     await asyncio.sleep(0.25 * (attempt + 1))
         raise RuntimeError(f"token decimals indisponibile pentru BUY: {last_error}")
 
+    async def _mint_authorities(self, mint: str) -> tuple[str | None, str | None]:
+        """Read mint/freeze authorities directly from the SPL mint account."""
+        result = await self.rpc.rpc(
+            "getAccountInfo",
+            [mint, {"encoding": "jsonParsed", "commitment": "confirmed"}],
+        )
+        if not isinstance(result, dict):
+            raise RuntimeError("mint account indisponibil")
+        value = result.get("value")
+        if not isinstance(value, dict):
+            raise RuntimeError("mint account indisponibil")
+        data = value.get("data")
+        parsed = data.get("parsed") if isinstance(data, dict) else None
+        info = parsed.get("info") if isinstance(parsed, dict) else None
+        if not isinstance(info, dict):
+            raise RuntimeError("mint account nu poate fi verificat jsonParsed")
+        if "mintAuthority" not in info or "freezeAuthority" not in info:
+            raise RuntimeError("mint/freeze authority indisponibilă")
+        mint_authority = info.get("mintAuthority")
+        freeze_authority = info.get("freezeAuthority")
+        return (
+            str(mint_authority) if mint_authority else None,
+            str(freeze_authority) if freeze_authority else None,
+        )
+
+    async def _entry_quote(self, mint: str) -> JupiterQuote:
+        amount = int(round(settings.buy_amount_sol * LAMPORTS_PER_SOL))
+        last_error: Exception | None = None
+        for attempt in range(5):
+            try:
+                return await self.jupiter.quote_exact_in(
+                    input_mint=settings.wrapped_sol_mint,
+                    output_mint=mint,
+                    amount_raw=amount,
+                )
+            except Exception as exc:
+                last_error = exc
+                if attempt < 4:
+                    await asyncio.sleep(0.20 * (attempt + 1))
+        raise RuntimeError(f"fără quote BUY după migrare: {last_error}")
+
+    async def _exitability_quote(self, mint: str, token_amount_raw: int) -> JupiterQuote:
+        last_error: Exception | None = None
+        for attempt in range(3):
+            try:
+                return await self.jupiter.quote_exact_in(
+                    input_mint=mint,
+                    output_mint=settings.wrapped_sol_mint,
+                    amount_raw=token_amount_raw,
+                )
+            except Exception as exc:
+                last_error = exc
+                if attempt < 2:
+                    await asyncio.sleep(0.25 * (attempt + 1))
+        raise RuntimeError(f"RUG GUARD: fără quote SELL 100%: {last_error}")
+
+    async def _prebuy_risk_check(
+        self, mint: str, identity: TokenIdentity
+    ) -> PrebuyRiskCheck:
+        mint_authority, freeze_authority = await self._mint_authorities(mint)
+        if settings.require_revoked_mint_authority and mint_authority:
+            raise RuntimeError("RUG GUARD: mint authority activă")
+        if settings.require_revoked_freeze_authority and freeze_authority:
+            raise RuntimeError("RUG GUARD: freeze authority activă")
+
+        decimals = identity.decimals
+        if decimals < 0:
+            decimals = await self._buy_decimals(mint)
+
+        entry_quote = await self._entry_quote(mint)
+        entry_impact_pct = max(0.0, entry_quote.price_impact_pct * 100.0)
+        if entry_impact_pct > settings.prebuy_max_price_impact_pct:
+            raise RuntimeError(
+                f"RUG GUARD: BUY impact {entry_impact_pct:.2f}% > "
+                f"{settings.prebuy_max_price_impact_pct:.2f}%"
+            )
+
+        exit_quote = await self._exitability_quote(mint, entry_quote.out_amount)
+        exit_impact_pct = max(0.0, exit_quote.price_impact_pct * 100.0)
+        if exit_impact_pct > settings.prebuy_max_price_impact_pct:
+            raise RuntimeError(
+                f"RUG GUARD: SELL impact {exit_impact_pct:.2f}% > "
+                f"{settings.prebuy_max_price_impact_pct:.2f}%"
+            )
+
+        input_lamports = int(round(settings.buy_amount_sol * LAMPORTS_PER_SOL))
+        roundtrip_pct = (
+            exit_quote.out_amount / input_lamports * 100.0 if input_lamports > 0 else 0.0
+        )
+        if roundtrip_pct < settings.prebuy_min_roundtrip_pct:
+            raise RuntimeError(
+                f"RUG GUARD: round-trip {roundtrip_pct:.2f}% < "
+                f"{settings.prebuy_min_roundtrip_pct:.2f}%"
+            )
+
+        return PrebuyRiskCheck(
+            decimals=decimals,
+            entry_quote=entry_quote,
+            exit_quote=exit_quote,
+            entry_impact_pct=entry_impact_pct,
+            exit_impact_pct=exit_impact_pct,
+            roundtrip_pct=roundtrip_pct,
+        )
+
     async def on_migration(self, event: MigrationEvent) -> None:
         self.state.note_feed_event()
         if event.signature in self._seen_signatures or event.mint in self._seen_mints:
@@ -288,7 +402,7 @@ class TranscriptMigrationRuntime:
             return
         if not self.jupiter.configured:
             view.decision = Decision.REJECT
-            view.reason = "PAPER BUY imposibil: JUPITER_API_KEY lipsește"
+            view.reason = "PAPER BUY imposibil: Jupiter indisponibil"
             self.state.upsert_launch(view)
             return
 
@@ -299,30 +413,12 @@ class TranscriptMigrationRuntime:
             view.reason = f"PAPER BUY eșuat: {type(exc).__name__}: {exc}"
             self.state.upsert_launch(view)
 
-    async def _entry_quote(self, mint: str) -> JupiterQuote:
-        amount = int(round(settings.buy_amount_sol * LAMPORTS_PER_SOL))
-        last_error: Exception | None = None
-        for attempt in range(5):
-            try:
-                return await self.jupiter.quote_exact_in(
-                    input_mint=settings.wrapped_sol_mint,
-                    output_mint=mint,
-                    amount_raw=amount,
-                )
-            except Exception as exc:
-                last_error = exc
-                if attempt < 4:
-                    await asyncio.sleep(0.20 * (attempt + 1))
-        raise RuntimeError(f"fără quote după migrare: {last_error}")
-
     async def _paper_buy(
         self, view: LaunchView, identity: TokenIdentity, event: MigrationEvent
     ) -> None:
-        decimals = identity.decimals
-        if decimals < 0:
-            decimals = await self._buy_decimals(event.mint)
-        quote = await self._entry_quote(event.mint)
-        token_quantity = quote.out_amount / (10**decimals)
+        risk = await self._prebuy_risk_check(event.mint, identity)
+        quote = risk.entry_quote
+        token_quantity = quote.out_amount / (10**risk.decimals)
         sol_usd = await sol_usd_oracle.price()
         position = self.executor.open_quoted(
             mint=event.mint,
@@ -331,15 +427,19 @@ class TranscriptMigrationRuntime:
             token_quantity=token_quantity,
             trade_sol=settings.buy_amount_sol,
             sol_usd=sol_usd,
-            actual_price_impact_bps=quote.price_impact_pct * 100,
+            actual_price_impact_bps=quote.price_impact_pct * 10_000,
             metadata={
-                "token_decimals": decimals,
+                "token_decimals": risk.decimals,
                 "token_quantity_raw": quote.out_amount,
                 "creator": identity.creator,
                 "dev_token_count": view.dev_token_count,
                 "migration_signature": event.signature,
                 "pool_address": event.pool_address,
                 "quote_other_amount_threshold": quote.other_amount_threshold,
+                "prebuy_roundtrip_pct": risk.roundtrip_pct,
+                "prebuy_entry_impact_pct": risk.entry_impact_pct,
+                "prebuy_exit_impact_pct": risk.exit_impact_pct,
+                "prebuy_sell_quote_sol": risk.exit_quote.out_amount / LAMPORTS_PER_SOL,
             },
         )
         if self.state.available_cash_usd() + 1e-9 < position.wallet_budget_usd:
@@ -349,7 +449,7 @@ class TranscriptMigrationRuntime:
         view.decision = Decision.SELECT
         view.reason = (
             f"PAPER BUY {settings.buy_amount_sol:.3f} SOL | {event.source} migration | "
-            f"pricing=JUPITER | live_route="
+            f"RUG GUARD PASS rt={risk.roundtrip_pct:.1f}% | pricing=JUPITER | live_route="
             f"{'PUMPPORTAL' if event.source == 'PUMPFUN' else 'JUPITER'} | "
             f"slippage tolerance {settings.slippage_pct:.0f}%"
         )
@@ -401,7 +501,7 @@ class TranscriptMigrationRuntime:
                             "mark_net_usd": net_usd,
                             "paper_pnl_usd": pnl,
                             "paper_return_pct": pnl / position.wallet_budget_usd * 100,
-                            "mark_price_impact_bps": quote.price_impact_pct * 100,
+                            "mark_price_impact_bps": quote.price_impact_pct * 10_000,
                             "last_mark_utc": now_utc().isoformat(timespec="milliseconds"),
                         }
                     )
@@ -416,7 +516,7 @@ class TranscriptMigrationRuntime:
         if position is None:
             raise KeyError("poziția nu există")
         if not self.jupiter.configured:
-            raise RuntimeError("JUPITER_API_KEY lipsește")
+            raise RuntimeError("Jupiter indisponibil")
         quote = await self._quote_position_to_sol(position)
         sol_out = quote.out_amount / LAMPORTS_PER_SOL
         sol_usd = await sol_usd_oracle.price()
@@ -424,7 +524,7 @@ class TranscriptMigrationRuntime:
             position=position,
             quoted_sol_out=sol_out,
             sol_usd=sol_usd,
-            actual_price_impact_bps=quote.price_impact_pct * 100,
+            actual_price_impact_bps=quote.price_impact_pct * 10_000,
             metadata={"manual": True, "allowed_slippage_pct": settings.slippage_pct},
         )
         self.state.close_position(trade)
