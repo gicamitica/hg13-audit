@@ -17,6 +17,9 @@ class RuntimeState:
         self.open_positions: dict[str, Position] = {}
         self.closed_trades: deque[ClosedTrade] = deque(maxlen=50)
         self.store: SQLiteStore | None = None
+        self.realized_pnl_total = 0.0
+        self.closed_count_total = 0
+        self.wins_total = 0
         self.feed_status = "idle"
         self.feed_error: str | None = None
         self.feed_events = 0
@@ -30,6 +33,7 @@ class RuntimeState:
             self.open_positions[position.position_id] = position
         self.closed_trades.clear()
         self.closed_trades.extend(store.load_closed_trades(limit=50))
+        self.realized_pnl_total, self.closed_count_total, self.wins_total = store.ledger_summary()
 
     def set_feed_status(self, status: str, error: str | None = None) -> None:
         self.feed_status = status
@@ -40,9 +44,8 @@ class RuntimeState:
         self.last_feed_event_utc = iso_utc()
 
     def available_cash_usd(self) -> float:
-        realized_pnl = sum(item.pnl_usd for item in self.closed_trades)
         open_capital = sum(item.wallet_budget_usd for item in self.open_positions.values())
-        return settings.paper_starting_balance_usd + realized_pnl - open_capital
+        return settings.paper_starting_balance_usd + self.realized_pnl_total - open_capital
 
     def upsert_launch(self, launch: LaunchView) -> None:
         self.launches[launch.mint] = launch
@@ -66,18 +69,19 @@ class RuntimeState:
     def close_position(self, trade: ClosedTrade) -> None:
         self.open_positions.pop(trade.position_id, None)
         self.closed_trades.appendleft(trade)
+        self.realized_pnl_total += trade.pnl_usd
+        self.closed_count_total += 1
+        if trade.pnl_usd > 0:
+            self.wins_total += 1
         if self.store is not None:
             self.store.close_position(trade)
 
     def dashboard(self) -> dict:
         now = now_utc()
         launches = sorted(self.launches.values(), key=lambda item: item.launch_utc, reverse=True)[:30]
-        realized_pnl = sum(item.pnl_usd for item in self.closed_trades)
         open_capital = sum(item.wallet_budget_usd for item in self.open_positions.values())
-        closed_count = len(self.closed_trades)
-        wins = sum(1 for item in self.closed_trades if item.pnl_usd > 0)
         starting_balance = settings.paper_starting_balance_usd
-        cash_balance = starting_balance + realized_pnl - open_capital
+        cash_balance = starting_balance + self.realized_pnl_total - open_capital
 
         return {
             "mode": settings.mode,
@@ -95,20 +99,24 @@ class RuntimeState:
                 "starting_balance_usd": starting_balance,
                 "cash_balance_usd": cash_balance,
                 "open_capital_usd": open_capital,
-                "realized_pnl_usd": realized_pnl,
-                "equity_usd": starting_balance + realized_pnl,
+                "realized_pnl_usd": self.realized_pnl_total,
+                "equity_usd": starting_balance + self.realized_pnl_total,
                 "open_positions_count": len(self.open_positions),
-                "closed_trades_count": closed_count,
-                "wins": wins,
-                "losses": closed_count - wins,
-                "win_rate_pct": (wins / closed_count * 100) if closed_count else None,
+                "closed_trades_count": self.closed_count_total,
+                "wins": self.wins_total,
+                "losses": self.closed_count_total - self.wins_total,
+                "win_rate_pct": (
+                    self.wins_total / self.closed_count_total * 100
+                    if self.closed_count_total
+                    else None
+                ),
             },
             "new": [self._launch_json(item, now) for item in launches],
             "selected": [self._launch_json(item, now) for item in self.selected],
             "rejected": [self._launch_json(item, now) for item in self.rejected],
             "open_positions": [self._position_json(item) for item in self.open_positions.values()],
             "closed_trades": [item.as_json() for item in self.closed_trades],
-            "paper_pnl_usd": realized_pnl,
+            "paper_pnl_usd": self.realized_pnl_total,
         }
 
     @staticmethod
