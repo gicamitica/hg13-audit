@@ -22,6 +22,10 @@ async def startup() -> None:
     store = SQLiteStore(settings.db_path)
     runtime_state.attach_store(store)
 
+    if settings.mode != "PAPER":
+        runtime_state.set_feed_status("blocked", "LIVE executor is not implemented/enabled")
+        return
+
     if settings.demo:
         runtime_state.set_feed_status("demo", None)
         if not runtime_state.launches:
@@ -36,7 +40,7 @@ async def startup() -> None:
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    if not settings.demo and settings.market_feed_enabled:
+    if settings.mode == "PAPER" and not settings.demo and settings.market_feed_enabled:
         await pump_runtime.stop()
     if store is not None:
         store.close()
@@ -48,7 +52,7 @@ def dashboard() -> str:
 
 
 @app.get("/health")
-def health() -> dict:
+async def health() -> dict:
     return {
         "ok": True,
         "mode": settings.mode,
@@ -61,7 +65,7 @@ def health() -> dict:
 
 
 @app.get("/api/dashboard")
-def api_dashboard() -> dict:
+async def api_dashboard() -> dict:
     return runtime_state.dashboard()
 
 
