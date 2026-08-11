@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Literal
 from zoneinfo import ZoneInfo
 
-from pydantic import Field, field_validator
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -27,11 +27,13 @@ class Settings(BaseSettings):
     priority_fee_sol: float = Field(default=0.00005, ge=0)
     cooldown_seconds: float = Field(default=5.0, ge=0)
     monitor_interval_seconds: float = Field(default=5.0, gt=0)
+    # The transcript says to reject migrations that are already a few minutes old
+    # but gives no exact number; 60s is an explicit, tunable implementation default.
     migration_fresh_seconds: float = Field(default=60.0, gt=0)
 
     # Transcript scam filters.
     blacklisted_words: str = "scam,spacex,tesla,apple,google,microsoft,biden,obama,binance,coinbase"
-    blacklisted_exact: str = "sol,btc,eth,lp,test,airdrop"
+    blacklisted_exact: str = "sol,soul,btc,eth,lp,test,airdrop"
     min_name_length: int = Field(default=2, ge=1)
     skip_duplicate_names: bool = True
     ascii_names_only: bool = False
@@ -39,14 +41,16 @@ class Settings(BaseSettings):
     require_dev_history: bool = True
 
     # Dedicated providers for the transcript architecture. Secrets stay in .env.
-    pumpportal_api_key: str | None = None
+    pumpportal_api_key: SecretStr | None = None
+    pumpportal_wallet_public: str | None = None
+    pumpportal_wallet_private: SecretStr | None = None
     pumpportal_ws_url: str = "wss://pumpportal.fun/api/data"
     pumpportal_trade_url: str = "https://pumpportal.fun/api/trade"
     pumpportal_service_fee_pct: float = Field(default=1.0, ge=0)
-    helius_api_key: str | None = None
+    helius_api_key: SecretStr | None = None
     helius_http_url: str = "https://mainnet.helius-rpc.com"
     helius_ws_url: str = "wss://mainnet.helius-rpc.com"
-    jupiter_api_key: str | None = None
+    jupiter_api_key: SecretStr | None = None
     jupiter_api_url: str = "https://api.jup.ag"
 
     wrapped_sol_mint: str = "So11111111111111111111111111111111111111112"
@@ -59,7 +63,7 @@ class Settings(BaseSettings):
     # SOL/USD conversion for the PAPER ledger.
     pyth_sol_usd_feed_id: str = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d"
     pyth_hermes_url: str = "https://hermes.pyth.network"
-    pyth_api_key: str | None = None
+    pyth_api_key: SecretStr | None = None
     sol_usd_cache_seconds: float = Field(default=5.0, gt=0)
 
     # PAPER execution bookkeeping. Slippage above is a tolerance, not forced loss.
@@ -107,6 +111,10 @@ class Settings(BaseSettings):
     @property
     def blacklist_exact_set(self) -> set[str]:
         return {item.strip().casefold() for item in self.blacklisted_exact.split(",") if item.strip()}
+
+
+def reveal_secret(value: SecretStr | None) -> str | None:
+    return value.get_secret_value() if value is not None else None
 
 
 settings = Settings()
