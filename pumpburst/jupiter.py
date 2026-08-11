@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+import time
 from dataclasses import dataclass
 
 import httpx
@@ -19,9 +21,30 @@ class JupiterQuote:
 
 
 class JupiterClient:
+    """Jupiter quote client.
+
+    Jupiter supports keyless requests at a reduced rate.  When no API key is
+    configured we therefore keep the client available for PAPER and serialize
+    requests with a conservative 2.1s minimum interval (below the documented
+    0.5 RPS keyless limit).  If a key is configured later, the header is added
+    and the keyless throttle is disabled.
+    """
+
+    def __init__(self) -> None:
+        self._keyless_lock = asyncio.Lock()
+        self._last_keyless_request_mono = 0.0
+
     @property
     def configured(self) -> bool:
-        return bool(reveal_secret(settings.jupiter_api_key))
+        return bool(settings.jupiter_api_url)
+
+    async def _keyless_throttle(self) -> None:
+        async with self._keyless_lock:
+            now = time.monotonic()
+            wait_for = 2.1 - (now - self._last_keyless_request_mono)
+            if wait_for > 0:
+                await asyncio.sleep(wait_for)
+            self._last_keyless_request_mono = time.monotonic()
 
     async def quote_exact_in(
         self,
@@ -32,8 +55,6 @@ class JupiterClient:
         slippage_pct: float | None = None,
     ) -> JupiterQuote:
         api_key = reveal_secret(settings.jupiter_api_key)
-        if not api_key:
-            raise RuntimeError("PUMPBURST_JUPITER_API_KEY lipsește")
         slippage_pct = settings.slippage_pct if slippage_pct is None else slippage_pct
         params = {
             "inputMint": input_mint,
@@ -43,10 +64,15 @@ class JupiterClient:
             "swapMode": "ExactIn",
             "restrictIntermediateTokens": "true",
         }
-        headers = {"x-api-key": api_key}
+        headers = {"x-api-key": api_key} if api_key else {}
+        if not api_key:
+            await self._keyless_throttle()
+
         url = settings.jupiter_api_url.rstrip("/") + "/swap/v1/quote"
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(url, params=params, headers=headers)
+            if response.status_code == 429:
+                raise RuntimeError("Jupiter keyless rate limit (HTTP 429)")
             response.raise_for_status()
             body = response.json()
         if body.get("error"):
