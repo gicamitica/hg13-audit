@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.responses import HTMLResponse
 
 from .config import settings
+from .control import trading_control
 from .dashboard import DASHBOARD_HTML
 from .demo import seed_demo
 from .runtime import PumpBurstRuntime
@@ -19,6 +20,8 @@ store: SQLiteStore | None = None
 @app.on_event("startup")
 async def startup() -> None:
     global store
+    # Safety invariant: every process restart begins PAUSED.
+    trading_control.stop()
     store = SQLiteStore(settings.db_path)
     runtime_state.attach_store(store)
 
@@ -60,13 +63,30 @@ async def health() -> dict:
         "market_feed_enabled": settings.market_feed_enabled,
         "feed_status": runtime_state.feed_status,
         "feed_error": runtime_state.feed_error,
+        "trading": trading_control.as_json(),
         "live_execution_enabled": False,
     }
 
 
 @app.get("/api/dashboard")
 async def api_dashboard() -> dict:
-    return runtime_state.dashboard()
+    payload = runtime_state.dashboard()
+    payload["trading"] = trading_control.as_json()
+    return payload
+
+
+@app.post("/api/control/start")
+async def control_start() -> dict:
+    if settings.mode != "PAPER":
+        return {"ok": False, "error": "manual control is currently PAPER-only"}
+    pump_runtime.resume_entries()
+    return {"ok": True, "trading": trading_control.as_json()}
+
+
+@app.post("/api/control/stop")
+async def control_stop() -> dict:
+    pump_runtime.pause_entries()
+    return {"ok": True, "trading": trading_control.as_json()}
 
 
 def run() -> None:
