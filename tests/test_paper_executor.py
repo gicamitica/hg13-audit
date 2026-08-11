@@ -12,6 +12,7 @@ def test_round_trip_includes_fees_and_slippage():
         wallet_budget_usd=50.0,
         slippage_bps=100,
         latency_ms=500,
+        metadata={"signal_reason": "burst", "signal_price_sol": 0.001},
     )
 
     trade = executor.close_position(
@@ -20,6 +21,7 @@ def test_round_trip_includes_fees_and_slippage():
         exit_reason="MOMENTUM_BREAK",
         slippage_bps=100,
         latency_ms=500,
+        metadata={"signal_return_pct": 18.0, "execution_return_pct_before_sell_impact": 19.0},
     )
 
     assert position.entry_fill_price == pytest.approx(1.01)
@@ -27,6 +29,11 @@ def test_round_trip_includes_fees_and_slippage():
     assert trade.pnl_usd == pytest.approx(7.3275, rel=1e-4)
     assert trade.return_pct == pytest.approx(14.6551, rel=1e-4)
     assert trade.return_pct < 20.0
+    assert trade.audit["entry"]["signal_reason"] == "burst"
+    assert trade.audit["entry"]["curve_impact_bps"] == pytest.approx(100)
+    assert trade.audit["exit"]["signal_return_pct"] == pytest.approx(18.0)
+    assert trade.audit["exit"]["execution_return_pct_before_sell_impact"] == pytest.approx(19.0)
+    assert trade.audit["exit"]["latency_ms"] == 500
 
 
 def test_buy_budget_is_total_wallet_debit():
