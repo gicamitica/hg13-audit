@@ -1,0 +1,65 @@
+from __future__ import annotations
+
+from collections import deque
+from dataclasses import asdict
+
+from .config import settings
+from .models import ClosedTrade, Decision, LaunchView, Position
+from .timeutil import iso_local, iso_utc
+
+
+class RuntimeState:
+    def __init__(self) -> None:
+        self.launches: dict[str, LaunchView] = {}
+        self.selected: deque[LaunchView] = deque(maxlen=30)
+        self.rejected: deque[LaunchView] = deque(maxlen=30)
+        self.open_positions: dict[str, Position] = {}
+        self.closed_trades: deque[ClosedTrade] = deque(maxlen=50)
+
+    def upsert_launch(self, launch: LaunchView) -> None:
+        self.launches[launch.mint] = launch
+        if launch.decision is Decision.SELECT:
+            self._replace_by_mint(self.selected, launch)
+        elif launch.decision is Decision.REJECT:
+            self._replace_by_mint(self.rejected, launch)
+
+    @staticmethod
+    def _replace_by_mint(queue: deque[LaunchView], launch: LaunchView) -> None:
+        kept = [item for item in queue if item.mint != launch.mint]
+        queue.clear()
+        queue.extend(kept)
+        queue.appendleft(launch)
+
+    def add_position(self, position: Position) -> None:
+        self.open_positions[position.position_id] = position
+
+    def close_position(self, trade: ClosedTrade) -> None:
+        self.open_positions.pop(trade.position_id, None)
+        self.closed_trades.appendleft(trade)
+
+    def dashboard(self) -> dict:
+        launches = sorted(self.launches.values(), key=lambda item: item.launch_utc, reverse=True)[:30]
+        total_pnl = sum(item.pnl_usd for item in self.closed_trades)
+        return {
+            "mode": settings.mode,
+            "timezone": settings.display_timezone,
+            "now_utc": iso_utc(),
+            "now_local": iso_local(),
+            "trade_size_usd": settings.trade_size_usd,
+            "new": [item.as_json() for item in launches],
+            "selected": [item.as_json() for item in self.selected],
+            "rejected": [item.as_json() for item in self.rejected],
+            "open_positions": [self._position_json(item) for item in self.open_positions.values()],
+            "closed_trades": [item.as_json() for item in self.closed_trades],
+            "paper_pnl_usd": total_pnl,
+        }
+
+    @staticmethod
+    def _position_json(position: Position) -> dict:
+        value = asdict(position)
+        value["opened_utc"] = position.opened_utc.isoformat(timespec="milliseconds")
+        value["opened_local"] = position.opened_local.isoformat(timespec="milliseconds")
+        return value
+
+
+runtime_state = RuntimeState()
