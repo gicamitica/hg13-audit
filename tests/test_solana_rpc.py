@@ -1,3 +1,4 @@
+import asyncio
 import struct
 
 from pumpburst.config import settings
@@ -74,6 +75,21 @@ def test_meteora_creator_uses_dbc_initialize_account_order():
         }
     }
     assert SolanaRpcClient._meteora_creator_from_creation(tx, mint) == creator
+
+
+def test_creator_scan_uses_provider_safe_page_size():
+    client = SolanaRpcClient("https://example.invalid")
+    limits: list[int] = []
+
+    async def fake_signatures(address: str, *, limit: int, before: str | None = None):
+        limits.append(limit)
+        return []
+
+    client.signatures_for_address = fake_signatures  # type: ignore[method-assign]
+    result = asyncio.run(client.creator_for_mint("Mint111111111111111111111111111111111111"))
+
+    assert result is None
+    assert limits == [min(settings.dev_history_page_size, 100)]
 
 
 def test_migration_config_no_longer_requires_helius():
