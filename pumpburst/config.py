@@ -39,6 +39,10 @@ class Settings(BaseSettings):
     ascii_names_only: bool = False
     max_dev_tokens: int = Field(default=5, ge=0)
     require_dev_history: bool = True
+    # The transcript's first description says "more than five tokens this week".
+    # Use only standard Solana RPC for this check so Helius Agent tier is enough.
+    dev_history_days: int = Field(default=7, ge=1)
+    dev_history_scan_limit: int = Field(default=250, ge=20, le=1000)
 
     # Dedicated providers for the transcript architecture. Secrets stay in .env.
     pumpportal_api_key: SecretStr | None = None
