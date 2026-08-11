@@ -12,8 +12,9 @@ PumpBurst is a Solana migration-sniper PAPER engine rebuilt from the supplied tr
    - minimum name length;
    - duplicate token-name rejection for the current session;
    - optional ASCII-only names (off by default);
-   - creator/developer wallet launch history;
-   - reject developer wallets with more than 5 recent token creations;
+   - creator/developer wallet launch history over the recent 7-day window;
+   - reject developer wallets with more than 5 token creations in that window;
+   - reject the entry if the public-RPC history scan is inconclusive (fail closed);
    - reject stale migration events.
 4. AUTO BUY starts OFF (dashboard `PAUSED`).
 5. Transcript trade settings are the defaults:
@@ -26,6 +27,16 @@ PumpBurst is a Solana migration-sniper PAPER engine rebuilt from the supplied tr
    - Meteora: Jupiter.
 7. PAPER positions are re-quoted every 5 seconds.
 8. Exit is manual `SELL 100%` from the dashboard, matching the transcript. The migration runtime deliberately does not use the old automatic -10% hard stop/trailing engine.
+
+## PAPER data path (no Helius)
+
+- Pump.fun migration: PumpPortal `subscribeMigration` only (free stream).
+- Meteora migration: standard Solana `logsSubscribe` on the DBC program.
+- Migration transaction lookup: standard Solana `getTransaction`.
+- Token metadata: on-chain Metaplex metadata PDA, with Token-2022 parsed-extension fallback.
+- Developer wallet history: standard `getSignaturesForAddress` + batched `getTransaction`.
+- Default Solana HTTP/WS endpoints are public Mainnet endpoints and are intended only for PAPER/development because they are rate-limited.
+- A future LIVE deployment should use a **PumpBurst-dedicated** RPC endpoint; never reuse another bot's endpoint/key.
 
 ## Safety / isolation
 
