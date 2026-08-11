@@ -33,11 +33,7 @@ def _read_borsh_string(data: bytes, offset: int) -> tuple[str, int]:
 
 
 def parse_metaplex_metadata(data: bytes) -> tuple[str, str]:
-    """Decode the stable MetadataV1 prefix: key, authorities, name, symbol.
-
-    We intentionally only decode fields needed by the transcript filters. Later
-    Metaplex versions append fields after this prefix, so they do not affect it.
-    """
+    """Decode the stable MetadataV1 prefix: key, authorities, name, symbol."""
     if len(data) < 65:
         raise ValueError("Metaplex metadata account too short")
     offset = 1 + 32 + 32
@@ -47,12 +43,7 @@ def parse_metaplex_metadata(data: bytes) -> tuple[str, str]:
 
 
 class SolanaRpcClient:
-    """Small standard JSON-RPC client for migration PAPER.
-
-    No enhanced/indexer methods are used. The public Mainnet endpoint is useful
-    for PAPER/development and can later be replaced by a PumpBurst-dedicated RPC
-    URL without changing strategy code.
-    """
+    """Standard JSON-RPC client for migration PAPER; no paid indexer methods."""
 
     def __init__(self, http_url: str | None = None) -> None:
         self.http_url = http_url or settings.solana_http_url
@@ -82,23 +73,34 @@ class SolanaRpcClient:
 
     async def _post(self, payload) -> object:
         last_error: Exception | None = None
-        for attempt in range(5):
+        for attempt in range(6):
             try:
                 async with self._semaphore:
                     response = await self._http().post(self.http_url, json=payload)
                 if response.status_code == 429:
                     retry_after = response.headers.get("Retry-After")
-                    delay = float(retry_after) if retry_after else min(0.5 * (attempt + 1), 2.0)
+                    last_error = RuntimeError(
+                        f"HTTP 429 rate limit; Retry-After={retry_after or 'absent'}"
+                    )
+                    if retry_after:
+                        try:
+                            delay = max(0.25, min(float(retry_after), 15.0))
+                        except ValueError:
+                            delay = min(1.0 * (2**attempt), 10.0)
+                    else:
+                        delay = min(1.0 * (2**attempt), 10.0)
                     await asyncio.sleep(delay)
                     continue
+                if response.status_code == 403:
+                    raise RuntimeError("HTTP 403 RPC blocked")
                 response.raise_for_status()
                 return response.json()
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
                 last_error = exc
-                if attempt < 4:
-                    await asyncio.sleep(min(0.25 * (2**attempt), 2.0))
+                if attempt < 5:
+                    await asyncio.sleep(min(0.5 * (2**attempt), 5.0))
         raise RuntimeError(f"Solana RPC unavailable: {last_error}")
 
     async def rpc(self, method: str, params) -> object:
@@ -207,24 +209,73 @@ class SolanaRpcClient:
             return str(keys[0])
         return None
 
+    @staticmethod
+    def _meteora_creator_from_creation(transaction: dict, mint: str) -> str | None:
+        """Decode DBC initialize account order: creator=2, base_mint=3.
+
+        Both current SPL-token and Token-2022 DBC initialize instructions use
+        config, pool_authority, creator, base_mint as their first four accounts.
+        This avoids confusing an unrelated fee payer with the actual creator.
+        """
+        message = ((transaction.get("transaction") or {}).get("message") or {})
+        for instruction in message.get("instructions") or []:
+            if not isinstance(instruction, dict):
+                continue
+            if str(instruction.get("programId") or "") != settings.meteora_dbc_program_id:
+                continue
+            accounts = instruction.get("accounts") or []
+            if len(accounts) < 4:
+                continue
+            if str(accounts[3]) == mint:
+                return str(accounts[2])
+        return None
+
     async def creator_for_mint(self, mint: str) -> str | None:
         if mint in self._creator_cache:
             return self._creator_cache[mint]
-        # A just-migrated token was created recently. Standard mint-address
-        # history is enough to locate its create/init transaction without an
-        # enhanced indexer.
-        rows = await self.signatures_for_address(mint, limit=50)
-        signatures = [
-            str(row["signature"])
-            for row in rows
+
+        # getSignaturesForAddress is newest-first. At migration a busy mint can
+        # already have far more than 50 signatures, so walk toward the oldest
+        # page first and only fetch the oldest transactions, where initialization
+        # lives. This is much cheaper than downloading every swap transaction.
+        before: str | None = None
+        oldest_page: list[dict] = []
+        reached_oldest = False
+        for _ in range(5):
+            rows = await self.signatures_for_address(mint, limit=1000, before=before)
+            if not rows:
+                reached_oldest = True
+                break
+            oldest_page = rows
+            if len(rows) < 1000:
+                reached_oldest = True
+                break
+            before = str(rows[-1].get("signature") or "") or None
+            if before is None:
+                break
+            await asyncio.sleep(0.05)
+
+        if not oldest_page or not reached_oldest:
+            self._creator_cache[mint] = None
+            return None
+
+        candidate_rows = [
+            row
+            for row in oldest_page[-32:]
             if row.get("signature") and row.get("err") is None
         ]
+        signatures = [str(row["signature"]) for row in candidate_rows]
         transactions = await self.transactions(signatures)
-        for transaction in transactions:
-            if transaction and self._is_creation(transaction):
+        for transaction in reversed(transactions):
+            if not transaction or not self._is_creation(transaction):
+                continue
+            creator = self._meteora_creator_from_creation(transaction, mint)
+            if not creator:
                 creator = self._first_signer(transaction)
+            if creator:
                 self._creator_cache[mint] = creator
                 return creator
+
         self._creator_cache[mint] = None
         return None
 
