@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     db_path: str = "data/pumpburst.sqlite3"
 
     ui_host: str = "0.0.0.0"
-    ui_port: int = Field(default=8091, ge=1, le=65535)
+    ui_port: int = Field(default=8093, ge=1, le=65535)
     demo: bool = False
 
     @field_validator("display_timezone")
