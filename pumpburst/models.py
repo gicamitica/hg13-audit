@@ -100,6 +100,7 @@ class ClosedTrade:
     exit_slippage_bps: float
     exit_reason: str
     hold_ms: int
+    audit: dict = field(default_factory=dict)
 
     def as_json(self) -> dict:
         value = asdict(self)
