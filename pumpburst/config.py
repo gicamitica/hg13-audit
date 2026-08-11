@@ -17,51 +17,77 @@ class Settings(BaseSettings):
 
     mode: Literal["PAPER", "LIVE"] = "PAPER"
     display_timezone: str = "Europe/Bucharest"
-    trade_size_usd: float = Field(default=50.0, gt=0)
     paper_starting_balance_usd: float = Field(default=1000.0, gt=0)
 
-    # Pump.fun bonding-curve cost model. Venue fee remains configurable because
-    # Pump can change its smart-contract fee schedule.
-    protocol_fee_pct: float = Field(default=1.25, ge=0)
-    default_buy_slippage_bps: float = Field(default=100.0, ge=0)
-    default_sell_slippage_bps: float = Field(default=100.0, ge=0)
-    default_latency_ms: int = Field(default=500, ge=0)
-    network_fee_usd: float = Field(default=0.005, ge=0)
-    priority_fee_usd: float = Field(default=0.010, ge=0)
+    # Transcript strategy: wait for migration/graduation, then filter before BUY.
+    strategy: Literal["TRANSCRIPT_MIGRATION", "LEGACY_BURST"] = "TRANSCRIPT_MIGRATION"
+    launchpad: Literal["PUMPFUN", "METEORA", "BOTH"] = "BOTH"
+    buy_amount_sol: float = Field(default=0.05, gt=0)
+    slippage_pct: float = Field(default=15.0, ge=0)
+    priority_fee_sol: float = Field(default=0.00005, ge=0)
+    cooldown_seconds: float = Field(default=5.0, ge=0)
+    monitor_interval_seconds: float = Field(default=5.0, gt=0)
+    migration_fresh_seconds: float = Field(default=60.0, gt=0)
 
-    # Real Pump.fun/Solana market feed. Public Solana RPC is only the PAPER
-    # bootstrap default; a dedicated endpoint can be injected later via .env.
-    market_feed_enabled: bool = True
-    solana_ws_url: str = "wss://api.mainnet-beta.solana.com"
-    solana_http_url: str = "https://api.mainnet-beta.solana.com"
-    pump_program_id: str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+    # Transcript scam filters.
+    blacklisted_words: str = "scam,spacex,tesla,apple,google,microsoft,biden,obama,binance,coinbase"
+    blacklisted_exact: str = "sol,btc,eth,lp,test,airdrop"
+    min_name_length: int = Field(default=2, ge=1)
+    skip_duplicate_names: bool = True
+    ascii_names_only: bool = False
+    max_dev_tokens: int = Field(default=5, ge=0)
+    require_dev_history: bool = True
+
+    # Dedicated providers for the transcript architecture. Secrets stay in .env.
+    pumpportal_api_key: str | None = None
+    pumpportal_ws_url: str = "wss://pumpportal.fun/api/data"
+    pumpportal_trade_url: str = "https://pumpportal.fun/api/trade"
+    helius_api_key: str | None = None
+    helius_http_url: str = "https://mainnet.helius-rpc.com"
+    helius_ws_url: str = "wss://mainnet.helius-rpc.com"
+    jupiter_api_key: str | None = None
+    jupiter_api_url: str = "https://api.jup.ag"
+
     wrapped_sol_mint: str = "So11111111111111111111111111111111111111112"
+    usdc_mint: str = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v"
+    usdt_mint: str = "Es9vMFrzaCERmJfrF4H2FYDFFh5bPvUihxK3SVmwmQ5"
+    pump_program_id: str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+    meteora_dbc_program_id: str = "dbcij3LWUppWqq96dh6gJWwBifmcGfLSB5D4DuSMaqN"
+    meteora_damm_v2_program_id: str = "cpamdpZCGKUy5JxQXB4dcpGPiikHawvSWAd6mEn1sGG"
 
-    # SOL/USD conversion for USD-denominated PAPER accounting.
+    # SOL/USD conversion for the PAPER ledger.
     pyth_sol_usd_feed_id: str = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d"
     pyth_hermes_url: str = "https://hermes.pyth.network"
     pyth_api_key: str | None = None
     sol_usd_cache_seconds: float = Field(default=5.0, gt=0)
 
-    # ENTRY quality gates learned from the first PAPER batch. A burst must stay
-    # qualified across more than one event, buyers must dominate sell flow, and
-    # a $50 order is rejected when its own curve impact is already too expensive.
+    # PAPER execution bookkeeping. Slippage above is a tolerance, not forced loss.
+    network_fee_usd: float = Field(default=0.005, ge=0)
+    max_open_positions: int = Field(default=5, ge=1)
+    db_path: str = "data/pumpburst.sqlite3"
+
+    # Legacy launch-burst settings are retained only so old tests/tools remain
+    # loadable while the old runtime is kept as a fallback; migration mode does
+    # not use its automatic hard-stop/trailing engine.
+    trade_size_usd: float = Field(default=50.0, gt=0)
+    protocol_fee_pct: float = Field(default=1.25, ge=0)
+    default_buy_slippage_bps: float = Field(default=100.0, ge=0)
+    default_sell_slippage_bps: float = Field(default=100.0, ge=0)
+    default_latency_ms: int = Field(default=500, ge=0)
+    priority_fee_usd: float = Field(default=0.010, ge=0)
+    market_feed_enabled: bool = True
+    solana_ws_url: str = "wss://api.mainnet-beta.solana.com"
+    solana_http_url: str = "https://api.mainnet-beta.solana.com"
     entry_confirmations_required: int = Field(default=2, ge=1)
     min_buy_sell_ratio: float = Field(default=2.0, ge=1.0)
     max_entry_curve_impact_bps: float = Field(default=150.0, gt=0)
     pending_entry_expire_ms: int = Field(default=2000, ge=0)
-
-    # PAPER portfolio / exit safeguards. Bootstrap thresholds remain tunable
-    # from the PAPER dataset; the exit loop itself is deterministic.
-    max_open_positions: int = Field(default=5, ge=1)
     hard_stop_pct: float = Field(default=10.0, gt=0)
     trailing_activation_pct: float = Field(default=5.0, ge=0)
     trailing_drawdown_pct: float = Field(default=8.0, gt=0)
     max_hold_seconds: float = Field(default=120.0, gt=0)
     stale_exit_seconds: float = Field(default=30.0, gt=0)
     negative_momentum_confirmations: int = Field(default=2, ge=1)
-
-    db_path: str = "data/pumpburst.sqlite3"
 
     ui_host: str = "0.0.0.0"
     ui_port: int = Field(default=8093, ge=1, le=65535)
@@ -72,6 +98,14 @@ class Settings(BaseSettings):
     def validate_timezone(cls, value: str) -> str:
         ZoneInfo(value)
         return value
+
+    @property
+    def blacklist_words_set(self) -> set[str]:
+        return {item.strip().casefold() for item in self.blacklisted_words.split(",") if item.strip()}
+
+    @property
+    def blacklist_exact_set(self) -> set[str]:
+        return {item.strip().casefold() for item in self.blacklisted_exact.split(",") if item.strip()}
 
 
 settings = Settings()
