@@ -1,5 +1,9 @@
+import base58
+
 from pumpburst.config import settings
 from pumpburst.migration_feeds import (
+    METEORA_DAMM_V1_DISCRIMINATOR,
+    METEORA_DAMM_V2_DISCRIMINATOR,
     MeteoraMigrationFeed,
     PumpPortalMigrationFeed,
     extract_meteora_context,
@@ -25,7 +29,13 @@ def test_extract_meteora_damm_v1_base_mint_from_instruction_accounts():
         "transaction": {
             "message": {
                 "instructions": [
-                    {"programId": settings.meteora_dbc_program_id, "accounts": accounts}
+                    {
+                        "programId": settings.meteora_dbc_program_id,
+                        "accounts": accounts,
+                        "data": base58.b58encode(
+                            METEORA_DAMM_V1_DISCRIMINATOR + b"payload"
+                        ).decode(),
+                    }
                 ]
             }
         }
@@ -48,7 +58,13 @@ def test_extract_meteora_damm_v2_base_mint_from_instruction_accounts():
         "transaction": {
             "message": {
                 "instructions": [
-                    {"programId": settings.meteora_dbc_program_id, "accounts": accounts}
+                    {
+                        "programId": settings.meteora_dbc_program_id,
+                        "accounts": accounts,
+                        "data": base58.b58encode(
+                            METEORA_DAMM_V2_DISCRIMINATOR + b"payload"
+                        ).decode(),
+                    }
                 ]
             }
         }
@@ -59,6 +75,46 @@ def test_extract_meteora_damm_v2_base_mint_from_instruction_accounts():
     assert context is not None
     assert context.virtual_pool == virtual_pool
     assert context.mint == base
+
+
+def test_extract_meteora_skips_other_dbc_instruction_before_migration():
+    virtual_pool = "VirtualPool33333333333333333333333333333333"
+    base = "BaseMint3333333333333333333333333333333333"
+
+    wrong_accounts = [f"Wrong{i}" for i in range(14)]
+    wrong_accounts[13] = "11111111111111111111111111111111"
+    migration_accounts = [f"Migration{i}" for i in range(14)]
+    migration_accounts[0] = virtual_pool
+    migration_accounts[13] = base
+
+    tx = {
+        "transaction": {
+            "message": {
+                "instructions": [
+                    {
+                        "programId": settings.meteora_dbc_program_id,
+                        "accounts": wrong_accounts,
+                        "data": base58.b58encode(b"not-migration").decode(),
+                    },
+                    {
+                        "programId": settings.meteora_dbc_program_id,
+                        "accounts": migration_accounts,
+                        "data": base58.b58encode(
+                            METEORA_DAMM_V2_DISCRIMINATOR + b"payload"
+                        ).decode(),
+                    },
+                ]
+            }
+        }
+    }
+
+    context = extract_meteora_context(
+        tx, ["Program log: Instruction: MigrationDammV2"]
+    )
+    assert context is not None
+    assert context.virtual_pool == virtual_pool
+    assert context.mint == base
+    assert context.mint != "11111111111111111111111111111111"
 
 
 def test_meteora_pool_identity_offsets_follow_official_pool_state_layout():
