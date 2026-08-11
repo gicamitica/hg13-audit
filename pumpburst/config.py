@@ -27,8 +27,8 @@ class Settings(BaseSettings):
     priority_fee_sol: float = Field(default=0.00005, ge=0)
     cooldown_seconds: float = Field(default=5.0, ge=0)
     monitor_interval_seconds: float = Field(default=5.0, gt=0)
-    # The transcript says to reject migrations that are already a few minutes old
-    # but gives no exact number; 60s is an explicit, tunable implementation default.
+    # Transcript says reject migrations that are already a few minutes old but
+    # gives no exact threshold. 60s remains an explicit tunable implementation.
     migration_fresh_seconds: float = Field(default=60.0, gt=0)
 
     # Transcript scam filters.
@@ -39,21 +39,32 @@ class Settings(BaseSettings):
     ascii_names_only: bool = False
     max_dev_tokens: int = Field(default=5, ge=0)
     require_dev_history: bool = True
-    # The transcript's first description says "more than five tokens this week".
-    # Use only standard Solana RPC for this check so Helius Agent tier is enough.
+    # Transcript developer check: more than five launches in the recent week.
+    # If the public-RPC scan cannot cover this window completely and has not
+    # already found > max_dev_tokens, the result is treated as inconclusive and
+    # the entry is rejected (fail closed).
     dev_history_days: int = Field(default=7, ge=1)
     dev_history_scan_limit: int = Field(default=250, ge=20, le=1000)
+    dev_history_page_size: int = Field(default=100, ge=20, le=1000)
+    dev_history_batch_size: int = Field(default=20, ge=1, le=100)
 
-    # Dedicated providers for the transcript architecture. Secrets stay in .env.
+    # Dedicated PumpPortal credentials. Actual values stay only in server .env.
     pumpportal_api_key: SecretStr | None = None
     pumpportal_wallet_public: str | None = None
     pumpportal_wallet_private: SecretStr | None = None
     pumpportal_ws_url: str = "wss://pumpportal.fun/api/data"
     pumpportal_trade_url: str = "https://pumpportal.fun/api/trade"
     pumpportal_service_fee_pct: float = Field(default=1.0, ge=0)
-    helius_api_key: SecretStr | None = None
-    helius_http_url: str = "https://mainnet.helius-rpc.com"
-    helius_ws_url: str = "wss://mainnet.helius-rpc.com"
+
+    # Free/standard Solana RPC path used by migration PAPER. Do not point these
+    # at another bot's dedicated endpoint. Public RPC is development/PAPER only.
+    solana_ws_url: str = "wss://api.mainnet-beta.solana.com"
+    solana_http_url: str = "https://api.mainnet-beta.solana.com"
+    solana_rpc_timeout_seconds: float = Field(default=10.0, gt=0)
+    solana_rpc_batch_pause_seconds: float = Field(default=0.15, ge=0)
+    metadata_program_id: str = "metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s"
+
+    # Jupiter is used for PAPER route quotes / marks and later Meteora execution.
     jupiter_api_key: SecretStr | None = None
     jupiter_api_url: str = "https://api.jup.ag"
 
@@ -85,8 +96,6 @@ class Settings(BaseSettings):
     default_latency_ms: int = Field(default=500, ge=0)
     priority_fee_usd: float = Field(default=0.010, ge=0)
     market_feed_enabled: bool = True
-    solana_ws_url: str = "wss://api.mainnet-beta.solana.com"
-    solana_http_url: str = "https://api.mainnet-beta.solana.com"
     entry_confirmations_required: int = Field(default=2, ge=1)
     min_buy_sell_ratio: float = Field(default=2.0, ge=1.0)
     max_entry_curve_impact_bps: float = Field(default=150.0, gt=0)
