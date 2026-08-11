@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 import websockets
 
-from .config import settings
+from .config import reveal_secret, settings
 from .helius import HeliusClient
 from .timeutil import now_utc
 
@@ -43,7 +43,6 @@ def extract_meteora_mint(transaction: dict) -> str | None:
     post = meta.get("postTokenBalances") or []
     pre = meta.get("preTokenBalances") or []
     excluded = {settings.wrapped_sol_mint, settings.usdc_mint, settings.usdt_mint}
-
     post_mints = {str(item.get("mint")) for item in post if item.get("mint") and item.get("mint") not in excluded}
     pre_mints = {str(item.get("mint")) for item in pre if item.get("mint") and item.get("mint") not in excluded}
     persisted = sorted(post_mints & pre_mints)
@@ -61,21 +60,20 @@ class PumpPortalMigrationFeed:
 
     @property
     def configured(self) -> bool:
-        return bool(settings.pumpportal_api_key)
+        return bool(reveal_secret(settings.pumpportal_api_key))
 
     def endpoint(self) -> str:
-        if not settings.pumpportal_api_key:
+        api_key = reveal_secret(settings.pumpportal_api_key)
+        if not api_key:
             raise RuntimeError("PUMPBURST_PUMPPORTAL_API_KEY lipsește")
         separator = "&" if "?" in settings.pumpportal_ws_url else "?"
-        return f"{settings.pumpportal_ws_url}{separator}api-key={settings.pumpportal_api_key}"
+        return f"{settings.pumpportal_ws_url}{separator}api-key={api_key}"
 
     async def run(self) -> None:
         backoff = 1.0
         while True:
             try:
-                async with websockets.connect(
-                    self.endpoint(), ping_interval=20, ping_timeout=20, close_timeout=5
-                ) as ws:
+                async with websockets.connect(self.endpoint(), ping_interval=20, ping_timeout=20, close_timeout=5) as ws:
                     await ws.send(json.dumps({"method": "subscribeMigration"}))
                     self.on_status("PUMPFUN", "connected", None)
                     backoff = 1.0
@@ -83,12 +81,7 @@ class PumpPortalMigrationFeed:
                         message = json.loads(raw)
                         if not isinstance(message, dict) or not message.get("mint"):
                             continue
-                        signature = str(
-                            message.get("signature")
-                            or message.get("txSignature")
-                            or message.get("transactionSignature")
-                            or ""
-                        )
+                        signature = str(message.get("signature") or message.get("txSignature") or message.get("transactionSignature") or "")
                         if not signature:
                             continue
                         await self.on_event(
@@ -96,21 +89,11 @@ class PumpPortalMigrationFeed:
                                 source="PUMPFUN",
                                 mint=str(message["mint"]),
                                 signature=signature,
-                                occurred_utc=_event_time(
-                                    message.get("timestamp") or message.get("blockTime")
-                                ),
-                                pool_address=(
-                                    str(message.get("pool") or message.get("poolAddress"))
-                                    if message.get("pool") or message.get("poolAddress")
-                                    else None
-                                ),
-                                creator=(
-                                    str(message["creator"]) if message.get("creator") else None
-                                ),
+                                occurred_utc=_event_time(message.get("timestamp") or message.get("blockTime")),
+                                pool_address=(str(message.get("pool") or message.get("poolAddress")) if message.get("pool") or message.get("poolAddress") else None),
+                                creator=(str(message["creator"]) if message.get("creator") else None),
                                 name=(str(message["name"]) if message.get("name") else None),
-                                symbol=(
-                                    str(message["symbol"]) if message.get("symbol") else None
-                                ),
+                                symbol=(str(message["symbol"]) if message.get("symbol") else None),
                             )
                         )
             except asyncio.CancelledError:
@@ -132,13 +115,14 @@ class MeteoraMigrationFeed:
 
     @property
     def configured(self) -> bool:
-        return bool(settings.helius_api_key)
+        return bool(reveal_secret(settings.helius_api_key))
 
     def endpoint(self) -> str:
-        if not settings.helius_api_key:
+        api_key = reveal_secret(settings.helius_api_key)
+        if not api_key:
             raise RuntimeError("PUMPBURST_HELIUS_API_KEY lipsește")
         separator = "&" if "?" in settings.helius_ws_url else "?"
-        return f"{settings.helius_ws_url}{separator}api-key={settings.helius_api_key}"
+        return f"{settings.helius_ws_url}{separator}api-key={api_key}"
 
     @classmethod
     def looks_like_migration(cls, logs: list[str]) -> bool:
@@ -148,23 +132,14 @@ class MeteoraMigrationFeed:
         backoff = 1.0
         while True:
             try:
-                async with websockets.connect(
-                    self.endpoint(), ping_interval=20, ping_timeout=20, close_timeout=5
-                ) as ws:
+                async with websockets.connect(self.endpoint(), ping_interval=20, ping_timeout=20, close_timeout=5) as ws:
                     self._request_id += 1
-                    await ws.send(
-                        json.dumps(
-                            {
-                                "jsonrpc": "2.0",
-                                "id": self._request_id,
-                                "method": "logsSubscribe",
-                                "params": [
-                                    {"mentions": [settings.meteora_dbc_program_id]},
-                                    {"commitment": "confirmed"},
-                                ],
-                            }
-                        )
-                    )
+                    await ws.send(json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": self._request_id,
+                        "method": "logsSubscribe",
+                        "params": [{"mentions": [settings.meteora_dbc_program_id]}, {"commitment": "confirmed"}],
+                    }))
                     self.on_status("METEORA", "connected", None)
                     backoff = 1.0
                     async for raw in ws:
@@ -184,14 +159,12 @@ class MeteoraMigrationFeed:
                         mint = extract_meteora_mint(transaction)
                         if not mint:
                             continue
-                        await self.on_event(
-                            MigrationEvent(
-                                source="METEORA",
-                                mint=mint,
-                                signature=str(signature),
-                                occurred_utc=_event_time(transaction.get("blockTime")),
-                            )
-                        )
+                        await self.on_event(MigrationEvent(
+                            source="METEORA",
+                            mint=mint,
+                            signature=str(signature),
+                            occurred_utc=_event_time(transaction.get("blockTime")),
+                        ))
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
