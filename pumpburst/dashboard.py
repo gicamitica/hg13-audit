@@ -7,7 +7,7 @@ DASHBOARD_HTML = r'''<!doctype html>
 <style>
 :root{color-scheme:dark;--bg:#0a0c10;--card:#11151b;--line:#222832;--text:#eef2f7;--muted:#8d98a8;--green:#27d17f;--red:#ff5c6c;--yellow:#f4c95d}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
-.wrap{max-width:1450px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:24px;font-weight:800}.sub{color:var(--muted);margin-top:3px}.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.chip{border:1px solid var(--line);background:var(--card);padding:8px 11px;border-radius:10px}.mode{color:var(--yellow);font-weight:800}.feed.connected{color:var(--green);font-weight:800}.feed.disconnected,.feed.stopped{color:var(--red);font-weight:800}.feed.starting,.feed.idle{color:var(--yellow);font-weight:800}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:18px}.title{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:800;font-size:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.finance{display:grid;grid-template-columns:repeat(6,1fr);gap:0}.metric{padding:16px;border-right:1px solid var(--line)}.metric:last-child{border-right:0}.metric .k{color:var(--muted);font-size:12px;margin-bottom:6px}.metric .v{font-size:20px;font-weight:800}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #1b2028;white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}tr:last-child td{border-bottom:0}.sym{font-weight:800}.muted{color:var(--muted)}.watch{color:var(--yellow)}.select{color:var(--green);font-weight:800}.reject{color:var(--red);font-weight:800}.reason{white-space:normal;min-width:280px}.empty{padding:28px;text-align:center;color:var(--muted)}.pnl.pos{color:var(--green)}.pnl.neg{color:var(--red)}.scroll{overflow:auto}
+.wrap{max-width:1450px;margin:0 auto;padding:24px}.top{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}.brand{font-size:24px;font-weight:800}.sub{color:var(--muted);margin-top:3px}.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;align-items:center}.chip{border:1px solid var(--line);background:var(--card);padding:8px 11px;border-radius:10px}.mode{color:var(--yellow);font-weight:800}.feed.connected{color:var(--green);font-weight:800}.feed.disconnected,.feed.stopped{color:var(--red);font-weight:800}.feed.starting,.feed.idle{color:var(--yellow);font-weight:800}.trading.running{color:var(--green);font-weight:800}.trading.paused{color:var(--red);font-weight:800}.ctlbtn{border:1px solid var(--line);border-radius:10px;padding:9px 15px;font-weight:900;cursor:pointer;background:#173b28;color:#8ff0bb}.ctlbtn.stop{background:#451b22;color:#ff9ca6}.ctlbtn:disabled{opacity:.5;cursor:wait}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-bottom:18px}.title{padding:14px 16px;border-bottom:1px solid var(--line);font-weight:800;font-size:16px}.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}.finance{display:grid;grid-template-columns:repeat(6,1fr);gap:0}.metric{padding:16px;border-right:1px solid var(--line)}.metric:last-child{border-right:0}.metric .k{color:var(--muted);font-size:12px;margin-bottom:6px}.metric .v{font-size:20px;font-weight:800}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:11px 14px;border-bottom:1px solid #1b2028;white-space:nowrap}th{color:var(--muted);font-size:12px;font-weight:650}tr:last-child td{border-bottom:0}.sym{font-weight:800}.muted{color:var(--muted)}.watch{color:var(--yellow)}.select{color:var(--green);font-weight:800}.reject{color:var(--red);font-weight:800}.reason{white-space:normal;min-width:280px}.empty{padding:28px;text-align:center;color:var(--muted)}.pnl.pos{color:var(--green)}.pnl.neg{color:var(--red)}.scroll{overflow:auto}
 @media(max-width:1100px){.finance{grid-template-columns:repeat(3,1fr)}.metric:nth-child(3){border-right:0}}
 @media(max-width:900px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;gap:14px;flex-direction:column}.chips{justify-content:flex-start}.card{overflow:auto}.finance{grid-template-columns:1fr 1fr}.metric:nth-child(odd){border-right:1px solid var(--line)}.metric:nth-child(even){border-right:0}}
 </style>
@@ -15,7 +15,15 @@ DASHBOARD_HTML = r'''<!doctype html>
 <body><main class="wrap">
 <div class="top">
   <div><div class="brand">PumpBurst</div><div class="sub">Launch momentum · PAPER</div></div>
-  <div class="chips"><div class="chip mode" id="mode">PAPER</div><div class="chip feed idle" id="feedChip">FEED: <b id="feed">IDLE</b></div><div class="chip">Ora București: <b id="clock">—</b></div><div class="chip">Trade: <b id="size">—</b></div><div class="chip">P&L: <b id="pnl">$0.00</b></div></div>
+  <div class="chips">
+    <div class="chip mode" id="mode">PAPER</div>
+    <div class="chip trading paused" id="tradingChip">TRADING: <b id="tradingStatus">PAUSED</b></div>
+    <button class="ctlbtn" id="controlBtn" type="button" onclick="toggleTrading()">START</button>
+    <div class="chip feed idle" id="feedChip">FEED: <b id="feed">IDLE</b></div>
+    <div class="chip">Ora București: <b id="clock">—</b></div>
+    <div class="chip">Trade: <b id="size">—</b></div>
+    <div class="chip">P&L: <b id="pnl">$0.00</b></div>
+  </div>
 </div>
 
 <section class="card">
@@ -51,6 +59,7 @@ DASHBOARD_HTML = r'''<!doctype html>
 </section>
 </main>
 <script>
+let tradingEnabled=false;
 const money=n=>n===null||n===undefined?'—':`$${Number(n).toFixed(2)}`;
 const num=(n,d=1)=>Number(n||0).toFixed(d);
 const localTime=(s,tz='Europe/Bucharest')=>{try{return new Date(s).toLocaleTimeString('ro-RO',{timeZone:tz,hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}catch{return s||'—'}};
@@ -70,10 +79,27 @@ function tradeTable(rows,tz){
   const body=rows.map(r=>{const cls=r.pnl_usd>=0?'pos':'neg';return `<tr><td>${localDateTime(r.opened_utc,tz)}</td><td>${localDateTime(r.closed_utc,tz)}</td><td class="sym">${r.symbol}</td><td>${money(r.total_entry_cost_usd)}</td><td>${money(r.net_exit_usd)}</td><td class="pnl ${cls}">${money(r.pnl_usd)}</td><td class="pnl ${cls}">${num(r.return_pct,2)}%</td><td>${(r.hold_ms/1000).toFixed(2)}s</td><td class="reason">${r.exit_reason}</td></tr>`}).join('');
   return `<table><thead><tr><th>BUY — DATA / ORA</th><th>SELL — DATA / ORA</th><th>MEME</th><th>INVESTIT</th><th>ÎNCASAT NET</th><th>P&L NET</th><th>RETURN</th><th>HOLD</th><th>MOTIV SELL</th></tr></thead><tbody>${body}</tbody></table>`;
 }
+function renderTrading(t){
+  tradingEnabled=Boolean(t&&t.enabled);
+  const status=tradingEnabled?'RUNNING':'PAUSED';
+  const chip=document.getElementById('tradingChip'); chip.className=`chip trading ${tradingEnabled?'running':'paused'}`;
+  document.getElementById('tradingStatus').textContent=status;
+  const b=document.getElementById('controlBtn'); b.textContent=tradingEnabled?'STOP':'START'; b.className=`ctlbtn ${tradingEnabled?'stop':''}`;
+}
+async function toggleTrading(){
+  const b=document.getElementById('controlBtn'); b.disabled=true;
+  try{
+    const action=tradingEnabled?'stop':'start';
+    const r=await fetch(`/api/control/${action}`,{method:'POST'}); const d=await r.json();
+    if(!r.ok||d.ok===false) throw new Error(d.error||`HTTP ${r.status}`);
+    renderTrading(d.trading);
+  }catch(e){alert(`Control PumpBurst: ${e.message}`)}finally{b.disabled=false}
+}
 async function refresh(){
   try{
     const r=await fetch('/api/dashboard',{cache:'no-store'}); const d=await r.json(); const f=d.financial||{}; const feed=d.feed||{};
     document.getElementById('mode').textContent=d.mode;
+    renderTrading(d.trading||{});
     const feedStatus=String(feed.status||'idle').toLowerCase(); const fc=document.getElementById('feedChip'); fc.className=`chip feed ${feedStatus}`; fc.title=feed.error||''; document.getElementById('feed').textContent=`${feedStatus.toUpperCase()} · ${feed.events||0}`;
     document.getElementById('clock').textContent=localTime(d.now_utc,d.timezone);
     document.getElementById('size').textContent=money(d.trade_size_usd);
