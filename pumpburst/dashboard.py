@@ -30,7 +30,7 @@ DASHBOARD_HTML = r'''<!doctype html>
 <script>
 const money=n=>`$${Number(n||0).toFixed(2)}`;
 const num=(n,d=1)=>Number(n||0).toFixed(d);
-const localTime=s=>{try{return new Date(s).toLocaleTimeString('ro-RO',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}catch{return s||'—'}};
+const localTime=(s,tz='Europe/Bucharest')=>{try{return new Date(s).toLocaleTimeString('ro-RO',{timeZone:tz,hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit',fractionalSecondDigits:3})}catch{return s||'—'}};
 function table(rows, kind){
   if(!rows.length) return '<div class="empty">Încă nu sunt date.</div>';
   const body=rows.map(r=>`<tr><td class="sym">${r.symbol||'?'}</td><td>${(r.age_ms/1000).toFixed(1)}s</td><td>${num(r.price_change_pct)}%</td><td>${num(r.trades_per_sec)}</td><td>${num(r.net_flow_sol_per_sec,3)} SOL/s</td>${kind==='new'?`<td class="${String(r.decision).toLowerCase()}">${r.decision}</td>`:''}<td class="reason">${r.reason||'—'}</td></tr>`).join('');
@@ -40,7 +40,7 @@ async function refresh(){
   try{
     const r=await fetch('/api/dashboard',{cache:'no-store'}); const d=await r.json();
     document.getElementById('mode').textContent=d.mode;
-    document.getElementById('clock').textContent=localTime(d.now_local);
+    document.getElementById('clock').textContent=localTime(d.now_utc,d.timezone);
     document.getElementById('size').textContent=money(d.trade_size_usd);
     const p=document.getElementById('pnl'); p.textContent=money(d.paper_pnl_usd); p.className='pnl '+(d.paper_pnl_usd>=0?'pos':'neg');
     document.getElementById('newWrap').innerHTML=table(d.new,'new');
