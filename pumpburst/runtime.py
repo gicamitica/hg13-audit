@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 from .config import settings
+from .control import trading_control
 from .curve import buy_price_impact_bps, sell_price_impact_bps, spot_price_sol
 from .execution.paper import PaperExecutor
 from .exit_engine import ExitEngine, ExitTracker
@@ -92,6 +93,21 @@ class PumpBurstRuntime:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
+
+    def pause_entries(self) -> None:
+        """Cancel queued BUYs without affecting exit protection."""
+        trading_control.stop()
+        for ctx in self.contexts.values():
+            if ctx.position_id is not None:
+                continue
+            if ctx.pending_entry is not None:
+                ctx.pending_entry = None
+            if ctx.view is not None and ctx.view.decision is Decision.SELECT:
+                ctx.view.reason = "SELECT detectat, dar trading-ul este PAUSED"
+                self.state.upsert_launch(ctx.view)
+
+    def resume_entries(self) -> None:
+        trading_control.start()
 
     async def _restore_position(self, position: Position) -> None:
         now_mono = monotonic_ms()
@@ -212,6 +228,13 @@ class PumpBurstRuntime:
         ctx.latest_momentum = result
         self._update_view(ctx, result)
 
+        # A STOP cancels queued entries immediately. It never blocks exits.
+        if ctx.pending_entry is not None and not trading_control.enabled:
+            ctx.pending_entry = None
+            if ctx.view is not None:
+                ctx.view.reason = "BUY anulat: trading-ul este PAUSED"
+                self.state.upsert_launch(ctx.view)
+
         # A signal becomes a fill only after the configured PAPER execution latency.
         if ctx.pending_entry is not None and now_mono >= ctx.pending_entry.target_mono_ms:
             if result.decision is Decision.REJECT or result.state is MomentumState.REVERSAL:
@@ -231,6 +254,11 @@ class PumpBurstRuntime:
             return
 
         if not ctx.traded and ctx.pending_entry is None and result.decision is Decision.SELECT:
+            if not trading_control.enabled:
+                if ctx.view is not None:
+                    ctx.view.reason = f"SELECT detectat, trading PAUSED | {result.reason}"
+                    self.state.upsert_launch(ctx.view)
+                return
             ctx.pending_entry = PendingEntry(
                 signal_mono_ms=now_mono,
                 target_mono_ms=now_mono + settings.default_latency_ms,
@@ -262,6 +290,12 @@ class PumpBurstRuntime:
     async def _execute_entry(self, ctx: TokenContext, now_mono: int) -> None:
         pending = ctx.pending_entry
         if pending is None or ctx.last_price_sol <= 0:
+            return
+        if not trading_control.enabled:
+            ctx.pending_entry = None
+            if ctx.view is not None:
+                ctx.view.reason = "BUY blocat: trading-ul este PAUSED"
+                self.state.upsert_launch(ctx.view)
             return
         if len(self.state.open_positions) >= settings.max_open_positions:
             ctx.pending_entry = None
@@ -409,6 +443,11 @@ class PumpBurstRuntime:
                     if position is None:
                         if ctx.traded:
                             continue
+                        if ctx.pending_entry is not None and not trading_control.enabled:
+                            ctx.pending_entry = None
+                            if ctx.view is not None:
+                                ctx.view.reason = "BUY anulat: trading-ul este PAUSED"
+                                self.state.upsert_launch(ctx.view)
                         age_ms = max(0, now_mono - ctx.launch_mono_ms)
                         if age_ms >= 15_000 and ctx.pending_entry is None:
                             await self._reject_and_untrack(ctx, "fără burst calificat în primele 15s")
