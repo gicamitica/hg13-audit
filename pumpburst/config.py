@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     entry_confirmations_required: int = Field(default=2, ge=1)
     min_buy_sell_ratio: float = Field(default=2.0, ge=1.0)
     max_entry_curve_impact_bps: float = Field(default=150.0, gt=0)
+    pending_entry_expire_ms: int = Field(default=2000, ge=0)
 
     # PAPER portfolio / exit safeguards. Bootstrap thresholds remain tunable
     # from the PAPER dataset; the exit loop itself is deterministic.
