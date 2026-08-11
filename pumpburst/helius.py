@@ -42,10 +42,7 @@ class HeliusClient:
         return body.get("result")
 
     async def token_identity(self, mint: str) -> TokenIdentity:
-        result = await self.rpc(
-            "getAsset",
-            {"id": mint, "displayOptions": {"showFungible": True}},
-        )
+        result = await self.rpc("getAsset", {"id": mint, "displayOptions": {"showFungible": True}})
         if not isinstance(result, dict):
             raise RuntimeError("Helius getAsset nu a returnat obiect")
         content = result.get("content") or {}
@@ -75,13 +72,57 @@ class HeliusClient:
             creator=creator,
         )
 
-    async def count_recent_token_creations(self, wallet: str) -> int:
-        """Count recent launch instructions by the creator, early-stopping above max.
+    @staticmethod
+    def _is_creation(row: dict) -> bool:
+        meta = row.get("meta") or (row.get("transaction") or {}).get("meta") or {}
+        joined = "\n".join(str(item) for item in (meta.get("logMessages") or []))
+        pump_create = settings.pump_program_id in joined and (
+            "Instruction: CreateV2" in joined or "Instruction: Create" in joined
+        )
+        meteora_create = settings.meteora_dbc_program_id in joined and (
+            "Instruction: InitializeVirtualPool" in joined
+            or "Instruction: InitializePool" in joined
+        )
+        return pump_create or meteora_create
 
-        This intentionally asks the chain history, matching the transcript's
-        developer-wallet check. We scan newest transactions first and stop as soon
-        as the wallet is already disqualified.
-        """
+    @staticmethod
+    def _first_signer(row: dict) -> str | None:
+        message = ((row.get("transaction") or {}).get("message") or {})
+        keys = message.get("accountKeys") or []
+        for item in keys:
+            if isinstance(item, dict) and item.get("signer") and item.get("pubkey"):
+                return str(item["pubkey"])
+        if keys and isinstance(keys[0], str):
+            return str(keys[0])
+        return None
+
+    async def creator_for_mint(self, mint: str) -> str | None:
+        """Resolve the launcher signer from the mint's oldest creation tx."""
+        result = await self.rpc(
+            "getTransactionsForAddress",
+            [
+                mint,
+                {
+                    "transactionDetails": "full",
+                    "sortOrder": "asc",
+                    "limit": 20,
+                    "encoding": "jsonParsed",
+                    "maxSupportedTransactionVersion": 0,
+                    "commitment": "confirmed",
+                },
+            ],
+        )
+        if not isinstance(result, dict):
+            return None
+        for row in result.get("data") or []:
+            if self._is_creation(row):
+                signer = self._first_signer(row)
+                if signer:
+                    return signer
+        return None
+
+    async def count_recent_token_creations(self, wallet: str) -> int:
+        """Count creator launch instructions, early-stopping above the threshold."""
         count = 0
         pagination_token: str | None = None
         for _ in range(3):
@@ -98,17 +139,7 @@ class HeliusClient:
                 return count
             rows = result.get("data") or []
             for row in rows:
-                meta = row.get("meta") or (row.get("transaction") or {}).get("meta") or {}
-                logs = meta.get("logMessages") or []
-                joined = "\n".join(str(item) for item in logs)
-                pump_create = settings.pump_program_id in joined and (
-                    "Instruction: CreateV2" in joined or "Instruction: Create" in joined
-                )
-                meteora_create = settings.meteora_dbc_program_id in joined and (
-                    "Instruction: InitializeVirtualPool" in joined
-                    or "Instruction: InitializePool" in joined
-                )
-                if pump_create or meteora_create:
+                if self._is_creation(row):
                     count += 1
                     if count > settings.max_dev_tokens:
                         return count
@@ -120,14 +151,7 @@ class HeliusClient:
     async def transaction(self, signature: str) -> dict | None:
         result = await self.rpc(
             "getTransaction",
-            [
-                signature,
-                {
-                    "encoding": "jsonParsed",
-                    "commitment": "confirmed",
-                    "maxSupportedTransactionVersion": 0,
-                },
-            ],
+            [signature, {"encoding": "jsonParsed", "commitment": "confirmed", "maxSupportedTransactionVersion": 0}],
         )
         return result if isinstance(result, dict) else None
 
