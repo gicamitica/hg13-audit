@@ -29,5 +29,6 @@ class ExecutionEngine(ABC):
         exit_reason: str,
         slippage_bps: float | None = None,
         latency_ms: int | None = None,
+        metadata: dict | None = None,
     ) -> ClosedTrade:
         raise NotImplementedError
