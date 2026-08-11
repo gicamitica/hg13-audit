@@ -233,10 +233,12 @@ class PumpBurstRuntime:
                 self.state.upsert_launch(ctx.view)
 
         if ctx.pending_entry is not None and now_mono >= ctx.pending_entry.target_mono_ms:
-            if result.decision is Decision.REJECT or result.state is MomentumState.REVERSAL:
+            # The burst must still be fully qualified at execution time. A WATCH
+            # here means buyer dominance/acceleration weakened during latency.
+            if result.decision is not Decision.SELECT or result.state is MomentumState.REVERSAL:
                 ctx.pending_entry = None
                 if ctx.view is not None:
-                    ctx.view.reason = "BUY anulat în latență: momentum s-a rupt"
+                    ctx.view.reason = "BUY anulat în latență: burst-ul nu mai este confirmat"
                     self.state.upsert_launch(ctx.view)
             else:
                 await self._execute_entry(ctx, now_mono)
@@ -321,6 +323,15 @@ class PumpBurstRuntime:
                 sol_input=sol_input,
             )
         except ValueError:
+            return
+
+        if impact_bps > settings.max_entry_curve_impact_bps:
+            ctx.pending_entry = None
+            await self._reject_and_untrack(
+                ctx,
+                f"PAPER: impact BUY {impact_bps:.1f} bps > "
+                f"{settings.max_entry_curve_impact_bps:.1f} bps",
+            )
             return
 
         reference_price_usd = ctx.last_price_sol * sol_usd
