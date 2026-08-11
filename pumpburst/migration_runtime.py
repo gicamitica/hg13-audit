@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from .config import settings
 from .control import trading_control
 from .execution.migration_paper import MigrationPaperExecutor
-from .helius import HeliusClient, TokenIdentity, helius_client
 from .jupiter import JupiterClient, JupiterQuote, jupiter_client
 from .migration_feeds import MigrationEvent, MeteoraMigrationFeed, PumpPortalMigrationFeed
 from .models import Decision, LaunchView, Position
 from .oracle import sol_usd_oracle
+from .solana_rpc import SolanaRpcClient, TokenIdentity, solana_rpc_client
 from .state import RuntimeState
 from .timeutil import monotonic_ms, now_utc, to_local
 from .transcript_filters import TranscriptFilters
@@ -30,17 +30,20 @@ class TranscriptMigrationRuntime:
     Detect migration/graduation -> scam/dev/freshness filters -> optional PAPER
     auto-buy. Positions are monitored every 5s and sold manually, 100%, matching
     the transcript. There is intentionally no automatic hard-stop/trailing here.
+
+    Pump.fun migration discovery uses PumpPortal's free migration stream. Meteora,
+    token metadata and developer history use standard Solana RPC only.
     """
 
     def __init__(
         self,
         state: RuntimeState,
         *,
-        helius: HeliusClient = helius_client,
+        rpc: SolanaRpcClient = solana_rpc_client,
         jupiter: JupiterClient = jupiter_client,
     ) -> None:
         self.state = state
-        self.helius = helius
+        self.rpc = rpc
         self.jupiter = jupiter
         self.executor = MigrationPaperExecutor()
         self.filters = TranscriptFilters()
@@ -50,7 +53,7 @@ class TranscriptMigrationRuntime:
         }
         self.pump_feed = PumpPortalMigrationFeed(self.on_migration, self.on_feed_status)
         self.meteora_feed = MeteoraMigrationFeed(
-            self.helius, self.on_migration, self.on_feed_status
+            self.rpc, self.on_migration, self.on_feed_status
         )
         self._tasks: list[asyncio.Task] = []
         self._seen_signatures: set[str] = set()
@@ -65,7 +68,11 @@ class TranscriptMigrationRuntime:
         wanted = [s for s in ("PUMPFUN", "METEORA") if self._wants(s)]
         states = [self.provider_states[s] for s in wanted]
         connected = sum(1 for item in states if item.status == "connected")
-        errors = [f"{s}: {self.provider_states[s].error}" for s in wanted if self.provider_states[s].error]
+        errors = [
+            f"{s}: {self.provider_states[s].error}"
+            for s in wanted
+            if self.provider_states[s].error
+        ]
         if connected == len(wanted) and wanted:
             aggregate = "connected"
         elif connected:
@@ -80,8 +87,10 @@ class TranscriptMigrationRuntime:
         if self._tasks:
             return
         missing: list[str] = []
-        if settings.require_dev_history and not self.helius.configured:
-            missing.append("HELIUS_API_KEY (dev history/metadata)")
+
+        if not self.rpc.configured:
+            missing.append("SOLANA_HTTP_URL")
+
         if self._wants("PUMPFUN"):
             if self.pump_feed.configured:
                 self.provider_states["PUMPFUN"] = ProviderState("starting")
@@ -93,22 +102,30 @@ class TranscriptMigrationRuntime:
                     "blocked", "PUMPPORTAL_API_KEY lipsește"
                 )
                 missing.append("PUMPPORTAL_API_KEY")
+
         if self._wants("METEORA"):
             if self.meteora_feed.configured:
                 self.provider_states["METEORA"] = ProviderState("starting")
                 self._tasks.append(
-                    asyncio.create_task(self.meteora_feed.run(), name="pumpburst-meteora-migrations")
+                    asyncio.create_task(
+                        self.meteora_feed.run(), name="pumpburst-meteora-migrations"
+                    )
                 )
             else:
                 self.provider_states["METEORA"] = ProviderState(
-                    "blocked", "HELIUS_API_KEY lipsește"
+                    "blocked", "SOLANA RPC/WS indisponibil"
                 )
-                if "HELIUS_API_KEY (dev history/metadata)" not in missing:
-                    missing.append("HELIUS_API_KEY")
+                if "SOLANA_HTTP_URL" not in missing:
+                    missing.append("SOLANA_RPC")
 
-        self._tasks.append(asyncio.create_task(self._monitor_positions(), name="pumpburst-pnl-monitor"))
+        self._tasks.append(
+            asyncio.create_task(self._monitor_positions(), name="pumpburst-pnl-monitor")
+        )
         if missing:
-            self.state.set_feed_status("partial" if len(self._tasks) > 1 else "blocked", "lipsesc: " + ", ".join(dict.fromkeys(missing)))
+            self.state.set_feed_status(
+                "partial" if len(self._tasks) > 1 else "blocked",
+                "lipsesc: " + ", ".join(dict.fromkeys(missing)),
+            )
         else:
             self.state.set_feed_status("starting", None)
 
@@ -118,6 +135,7 @@ class TranscriptMigrationRuntime:
         if self._tasks:
             await asyncio.gather(*self._tasks, return_exceptions=True)
         self._tasks.clear()
+        await self.rpc.close()
         self.state.set_feed_status("stopped", None)
 
     def pause_entries(self) -> None:
@@ -127,21 +145,11 @@ class TranscriptMigrationRuntime:
         trading_control.start()
 
     async def _identity(self, event: MigrationEvent) -> TokenIdentity:
-        if self.helius.configured:
-            identity = await self.helius.token_identity(event.mint)
-            return TokenIdentity(
-                mint=identity.mint,
-                name=(event.name or identity.name).strip(),
-                symbol=(event.symbol or identity.symbol).strip(),
-                decimals=identity.decimals,
-                creator=event.creator or identity.creator,
-            )
-        return TokenIdentity(
-            mint=event.mint,
-            name=(event.name or event.symbol or event.mint[:8]).strip(),
-            symbol=(event.symbol or event.name or event.mint[:6]).strip(),
-            decimals=0,
-            creator=event.creator,
+        return await self.rpc.token_identity(
+            event.mint,
+            name_hint=event.name,
+            symbol_hint=event.symbol,
+            creator_hint=event.creator,
         )
 
     async def on_migration(self, event: MigrationEvent) -> None:
@@ -154,23 +162,34 @@ class TranscriptMigrationRuntime:
         try:
             identity = await self._identity(event)
         except Exception as exc:
-            identity = TokenIdentity(
+            # Name/symbol/decimals/creator are safety inputs, not cosmetic data.
+            # Do not bypass the transcript filters when standard RPC cannot prove
+            # the token identity.
+            fallback_name = event.name or event.symbol or event.mint[:8]
+            fallback_symbol = event.symbol or event.name or event.mint[:6]
+            view = LaunchView(
                 mint=event.mint,
-                name=event.name or event.symbol or event.mint[:8],
-                symbol=event.symbol or event.name or event.mint[:6],
-                decimals=0,
+                symbol=fallback_symbol,
+                name=fallback_name,
+                launch_utc=event.occurred_utc,
+                launch_local=to_local(event.occurred_utc),
+                decision=Decision.REJECT,
+                reason=f"identity/metadata RPC indisponibilă: {type(exc).__name__}: {exc}",
+                source=event.source,
                 creator=event.creator,
+                migration_signature=event.signature,
+                pool_address=event.pool_address,
             )
-            identity_error = f"metadata: {type(exc).__name__}: {exc}"
-        else:
-            identity_error = None
+            self.state.upsert_launch(view)
+            return
 
         dev_count: int | None = None
-        if identity.creator and self.helius.configured:
+        dev_error: str | None = None
+        if identity.creator:
             try:
-                dev_count = await self.helius.count_recent_token_creations(identity.creator)
+                dev_count = await self.rpc.count_recent_token_creations(identity.creator)
             except Exception as exc:
-                identity_error = (identity_error + " | " if identity_error else "") + f"dev history: {type(exc).__name__}: {exc}"
+                dev_error = f"dev history RPC: {type(exc).__name__}: {exc}"
 
         view = LaunchView(
             mint=event.mint,
@@ -196,7 +215,7 @@ class TranscriptMigrationRuntime:
         )
         if not result.passed:
             view.decision = Decision.REJECT
-            view.reason = result.reason + (f" | {identity_error}" if identity_error else "")
+            view.reason = result.reason + (f" | {dev_error}" if dev_error else "")
             self.state.upsert_launch(view)
             return
 
@@ -212,7 +231,9 @@ class TranscriptMigrationRuntime:
         elapsed_since_buy = now_mono - self._last_buy_mono_ms
         if elapsed_since_buy < cooldown_ms:
             view.decision = Decision.REJECT
-            view.reason = f"cooldown: mai sunt {(cooldown_ms-elapsed_since_buy)/1000:.2f}s"
+            view.reason = (
+                f"cooldown: mai sunt {(cooldown_ms - elapsed_since_buy) / 1000:.2f}s"
+            )
             self.state.upsert_launch(view)
             return
         if len(self.state.open_positions) >= settings.max_open_positions:
@@ -282,7 +303,8 @@ class TranscriptMigrationRuntime:
         view.decision = Decision.SELECT
         view.reason = (
             f"PAPER BUY {settings.buy_amount_sol:.3f} SOL | {event.source} migration | "
-            f"route={'PUMPPORTAL' if event.source == 'PUMPFUN' else 'JUPITER'} | "
+            f"pricing=JUPITER | live_route="
+            f"{'PUMPPORTAL' if event.source == 'PUMPFUN' else 'JUPITER'} | "
             f"slippage tolerance {settings.slippage_pct:.0f}%"
         )
         self.state.upsert_launch(view)
@@ -317,7 +339,9 @@ class TranscriptMigrationRuntime:
                     sol_out = quote.out_amount / LAMPORTS_PER_SOL
                     gross_usd = sol_out * sol_usd
                     source = str(position.metadata.get("source") or "")
-                    service_pct = settings.pumpportal_service_fee_pct if source == "PUMPFUN" else 0.0
+                    service_pct = (
+                        settings.pumpportal_service_fee_pct if source == "PUMPFUN" else 0.0
+                    )
                     net_usd = (
                         gross_usd
                         - gross_usd * service_pct / 100
