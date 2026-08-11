@@ -32,6 +32,8 @@ class PendingExit:
     signal_mono_ms: int
     target_mono_ms: int
     reason: str
+    signal_price_usd: float | None = None
+    signal_return_pct: float | None = None
 
 
 @dataclass(slots=True)
@@ -56,6 +58,7 @@ class TokenContext:
     position_id: str | None = None
     traded: bool = False
     exit_tracker: ExitTracker | None = None
+    exit_in_flight: bool = False
 
 
 class PumpBurstRuntime:
@@ -80,8 +83,6 @@ class PumpBurstRuntime:
             asyncio.create_task(self.listener.run(), name="pumpburst-pump-listener"),
             asyncio.create_task(self._watchdog(), name="pumpburst-watchdog"),
         ]
-
-        # Continue protecting any PAPER positions restored from SQLite.
         for position in list(self.state.open_positions.values()):
             await self._restore_position(position)
 
@@ -95,7 +96,6 @@ class PumpBurstRuntime:
         self._tasks.clear()
 
     def pause_entries(self) -> None:
-        """Cancel queued BUYs without affecting exit protection."""
         trading_control.stop()
         for ctx in self.contexts.values():
             if ctx.position_id is not None:
@@ -134,8 +134,6 @@ class PumpBurstRuntime:
             event_time = datetime.fromtimestamp(timestamp, tz=UTC)
         except (OverflowError, OSError, ValueError):
             return now
-        # Strategy age never uses wall time. This guard only protects the UI from
-        # malformed event timestamps.
         if abs((now - event_time).total_seconds()) > 600:
             return now
         return event_time
@@ -228,14 +226,12 @@ class PumpBurstRuntime:
         ctx.latest_momentum = result
         self._update_view(ctx, result)
 
-        # A STOP cancels queued entries immediately. It never blocks exits.
         if ctx.pending_entry is not None and not trading_control.enabled:
             ctx.pending_entry = None
             if ctx.view is not None:
                 ctx.view.reason = "BUY anulat: trading-ul este PAUSED"
                 self.state.upsert_launch(ctx.view)
 
-        # A signal becomes a fill only after the configured PAPER execution latency.
         if ctx.pending_entry is not None and now_mono >= ctx.pending_entry.target_mono_ms:
             if result.decision is Decision.REJECT or result.state is MomentumState.REVERSAL:
                 ctx.pending_entry = None
@@ -360,7 +356,7 @@ class PumpBurstRuntime:
             self.state.upsert_launch(ctx.view)
 
     async def _evaluate_exit(self, ctx: TokenContext, position: Position, now_mono: int) -> None:
-        if ctx.pending_exit is not None or ctx.last_price_sol <= 0:
+        if ctx.pending_exit is not None or ctx.exit_in_flight or ctx.last_price_sol <= 0:
             return
         try:
             sol_usd = await sol_usd_oracle.price()
@@ -380,50 +376,70 @@ class PumpBurstRuntime:
             tracker=tracker,
         )
         if reason is not None:
+            signal_return_pct = ((current_price_usd / position.entry_fill_price) - 1) * 100
             ctx.pending_exit = PendingExit(
                 signal_mono_ms=now_mono,
                 target_mono_ms=now_mono + settings.default_latency_ms,
                 reason=reason,
+                signal_price_usd=current_price_usd,
+                signal_return_pct=signal_return_pct,
             )
 
     async def _execute_exit(self, ctx: TokenContext, now_mono: int) -> None:
+        if ctx.exit_in_flight:
+            return
         pending = ctx.pending_exit
         position = self._position(ctx)
         if pending is None or position is None or ctx.last_price_sol <= 0:
             return
-        try:
-            sol_usd = await sol_usd_oracle.price()
-        except Exception:
-            return
-        try:
-            impact_bps = sell_price_impact_bps(
-                virtual_sol_reserves=ctx.last_virtual_sol_reserves,
-                virtual_token_reserves=ctx.last_virtual_token_reserves,
-                token_input=position.quantity,
-            )
-        except ValueError:
-            return
 
-        reference_price_usd = ctx.last_price_sol * sol_usd
-        actual_latency = max(0, now_mono - pending.signal_mono_ms)
-        trade = self.executor.close_position(
-            position=position,
-            reference_price=reference_price_usd,
-            exit_reason=pending.reason,
-            slippage_bps=impact_bps,
-            latency_ms=actual_latency,
-        )
-        self.state.close_position(trade)
-        ctx.position_id = None
-        ctx.pending_exit = None
-        if ctx.view is not None:
-            ctx.view.reason = (
-                f"PAPER SELL {pending.reason} | P&L {trade.pnl_usd:+.2f} USD "
-                f"({trade.return_pct:+.2f}%)"
+        ctx.exit_in_flight = True
+        try:
+            try:
+                sol_usd = await sol_usd_oracle.price()
+            except Exception:
+                return
+            try:
+                impact_bps = sell_price_impact_bps(
+                    virtual_sol_reserves=ctx.last_virtual_sol_reserves,
+                    virtual_token_reserves=ctx.last_virtual_token_reserves,
+                    token_input=position.quantity,
+                )
+            except ValueError:
+                return
+
+            reference_price_usd = ctx.last_price_sol * sol_usd
+            actual_latency = max(0, now_mono - pending.signal_mono_ms)
+            execution_return_pct = ((reference_price_usd / position.entry_fill_price) - 1) * 100
+            trade = self.executor.close_position(
+                position=position,
+                reference_price=reference_price_usd,
+                exit_reason=pending.reason,
+                slippage_bps=impact_bps,
+                latency_ms=actual_latency,
+                metadata={
+                    "signal_price_usd": pending.signal_price_usd,
+                    "signal_return_pct": pending.signal_return_pct,
+                    "execution_return_pct_before_sell_impact": execution_return_pct,
+                    "execution_price_sol": ctx.last_price_sol,
+                    "execution_sol_usd": sol_usd,
+                    "virtual_sol_reserves": ctx.last_virtual_sol_reserves,
+                    "virtual_token_reserves": ctx.last_virtual_token_reserves,
+                },
             )
-            self.state.upsert_launch(ctx.view)
-        await self.listener.untrack_mint(ctx.mint)
-        self.contexts.pop(ctx.mint, None)
+            self.state.close_position(trade)
+            ctx.position_id = None
+            ctx.pending_exit = None
+            if ctx.view is not None:
+                ctx.view.reason = (
+                    f"PAPER SELL {pending.reason} | P&L {trade.pnl_usd:+.2f} USD "
+                    f"({trade.return_pct:+.2f}%)"
+                )
+                self.state.upsert_launch(ctx.view)
+            await self.listener.untrack_mint(ctx.mint)
+            self.contexts.pop(ctx.mint, None)
+        finally:
+            ctx.exit_in_flight = False
 
     async def _reject_and_untrack(self, ctx: TokenContext, reason: str) -> None:
         if ctx.view is not None:
@@ -453,6 +469,8 @@ class PumpBurstRuntime:
                             await self._reject_and_untrack(ctx, "fără burst calificat în primele 15s")
                         continue
 
+                    if ctx.exit_in_flight:
+                        continue
                     if ctx.pending_exit is not None:
                         if now_mono >= ctx.pending_exit.target_mono_ms and ctx.last_virtual_sol_reserves > 0:
                             await self._execute_exit(ctx, now_mono)
