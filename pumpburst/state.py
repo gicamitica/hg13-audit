@@ -49,17 +49,23 @@ class RuntimeState:
 
     def upsert_launch(self, launch: LaunchView) -> None:
         self.launches[launch.mint] = launch
+
+        # A mint may transition SELECT -> WATCH/REJECT or REJECT -> WATCH/SELECT.
+        # Keep the dashboard buckets mutually exclusive so stale selections are
+        # never shown as active opportunities after their decision changed.
+        self._remove_by_mint(self.selected, launch.mint)
+        self._remove_by_mint(self.rejected, launch.mint)
+
         if launch.decision is Decision.SELECT:
-            self._replace_by_mint(self.selected, launch)
+            self.selected.appendleft(launch)
         elif launch.decision is Decision.REJECT:
-            self._replace_by_mint(self.rejected, launch)
+            self.rejected.appendleft(launch)
 
     @staticmethod
-    def _replace_by_mint(queue: deque[LaunchView], launch: LaunchView) -> None:
-        kept = [item for item in queue if item.mint != launch.mint]
+    def _remove_by_mint(queue: deque[LaunchView], mint: str) -> None:
+        kept = [item for item in queue if item.mint != mint]
         queue.clear()
         queue.extend(kept)
-        queue.appendleft(launch)
 
     def add_position(self, position: Position) -> None:
         self.open_positions[position.position_id] = position
