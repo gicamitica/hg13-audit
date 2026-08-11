@@ -5,7 +5,7 @@ from dataclasses import asdict
 
 from .config import settings
 from .models import ClosedTrade, Decision, LaunchView, Position
-from .timeutil import iso_local, iso_utc
+from .timeutil import iso_local, iso_utc, now_utc
 
 
 class RuntimeState:
@@ -38,21 +38,28 @@ class RuntimeState:
         self.closed_trades.appendleft(trade)
 
     def dashboard(self) -> dict:
+        now = now_utc()
         launches = sorted(self.launches.values(), key=lambda item: item.launch_utc, reverse=True)[:30]
         total_pnl = sum(item.pnl_usd for item in self.closed_trades)
         return {
             "mode": settings.mode,
             "timezone": settings.display_timezone,
-            "now_utc": iso_utc(),
-            "now_local": iso_local(),
+            "now_utc": iso_utc(now),
+            "now_local": iso_local(now),
             "trade_size_usd": settings.trade_size_usd,
-            "new": [item.as_json() for item in launches],
-            "selected": [item.as_json() for item in self.selected],
-            "rejected": [item.as_json() for item in self.rejected],
+            "new": [self._launch_json(item, now) for item in launches],
+            "selected": [self._launch_json(item, now) for item in self.selected],
+            "rejected": [self._launch_json(item, now) for item in self.rejected],
             "open_positions": [self._position_json(item) for item in self.open_positions.values()],
             "closed_trades": [item.as_json() for item in self.closed_trades],
             "paper_pnl_usd": total_pnl,
         }
+
+    @staticmethod
+    def _launch_json(launch: LaunchView, now) -> dict:
+        value = launch.as_json()
+        value["age_ms"] = max(0, int((now - launch.launch_utc).total_seconds() * 1000))
+        return value
 
     @staticmethod
     def _position_json(position: Position) -> dict:
