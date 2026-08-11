@@ -5,7 +5,7 @@ import time
 
 import httpx
 
-from .config import settings
+from .config import reveal_secret, settings
 
 
 class SolUsdOracle:
@@ -25,8 +25,9 @@ class SolUsdOracle:
                 return self._price
 
             headers: dict[str, str] = {}
-            if settings.pyth_api_key:
-                headers["Authorization"] = f"Bearer {settings.pyth_api_key}"
+            api_key = reveal_secret(settings.pyth_api_key)
+            if api_key:
+                headers["Authorization"] = f"Bearer {api_key}"
 
             url = settings.pyth_hermes_url.rstrip("/") + "/v2/updates/price/latest"
             params = [("ids[]", settings.pyth_sol_usd_feed_id)]
