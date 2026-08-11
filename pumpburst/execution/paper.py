@@ -36,7 +36,6 @@ class PaperExecutor(ExecutionEngine):
             raise ValueError("wallet budget is too small for configured fixed costs")
 
         fee_rate = settings.protocol_fee_pct / 100
-        # Budget is the total wallet debit. Solve notional + percentage fee + fixed fees = budget.
         traded_notional = (wallet_budget_usd - fixed_costs) / (1 + fee_rate)
         protocol_fee = traded_notional * fee_rate
         fill_price = self._fill_price(side="BUY", reference_price=reference_price, slippage_bps=slippage_bps)
@@ -70,6 +69,7 @@ class PaperExecutor(ExecutionEngine):
         exit_reason: str,
         slippage_bps: float | None = None,
         latency_ms: int | None = None,
+        metadata: dict | None = None,
     ) -> ClosedTrade:
         slippage_bps = settings.default_sell_slippage_bps if slippage_bps is None else slippage_bps
         latency_ms = settings.default_latency_ms if latency_ms is None else latency_ms
@@ -82,14 +82,35 @@ class PaperExecutor(ExecutionEngine):
         return_pct = (pnl / position.wallet_budget_usd) * 100
         closed_utc = now_utc()
 
-        # Use monotonic time when the position belongs to this process lifetime;
-        # fall back to UTC duration after a service restart.
         current_mono = monotonic_ms()
         opened_mono = position.metadata.get("opened_monotonic_ms")
         if isinstance(opened_mono, (int, float)) and 0 <= opened_mono <= current_mono:
             hold_ms = max(0, int(current_mono - opened_mono))
         else:
             hold_ms = max(0, int((closed_utc - position.opened_utc).total_seconds() * 1000))
+
+        audit = {
+            "entry": {
+                "reference_price_usd": position.entry_reference_price,
+                "fill_price_usd": position.entry_fill_price,
+                "curve_impact_bps": position.entry_slippage_bps,
+                "latency_ms": position.latency_ms,
+                "protocol_fee_usd": position.protocol_fee_usd,
+                "network_fee_usd": position.network_fee_usd,
+                "priority_fee_usd": position.priority_fee_usd,
+                **position.metadata,
+            },
+            "exit": {
+                "reference_price_usd": reference_price,
+                "fill_price_usd": fill_price,
+                "curve_impact_bps": slippage_bps,
+                "latency_ms": latency_ms,
+                "protocol_fee_usd": protocol_fee,
+                "network_fee_usd": settings.network_fee_usd,
+                "priority_fee_usd": settings.priority_fee_usd,
+                **(metadata or {}),
+            },
+        }
 
         return ClosedTrade(
             position_id=position.position_id,
@@ -114,4 +135,5 @@ class PaperExecutor(ExecutionEngine):
             exit_slippage_bps=slippage_bps,
             exit_reason=exit_reason,
             hold_ms=hold_ms,
+            audit=audit,
         )
