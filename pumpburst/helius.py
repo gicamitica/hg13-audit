@@ -63,6 +63,8 @@ class HeliusClient:
             chosen_auth = next((item for item in authorities if item.get("address")), None)
             if chosen_auth:
                 creator = str(chosen_auth["address"])
+        if not creator:
+            creator = await self.creator_for_mint(mint)
 
         return TokenIdentity(
             mint=mint,
