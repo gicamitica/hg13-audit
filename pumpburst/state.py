@@ -40,19 +40,38 @@ class RuntimeState:
     def dashboard(self) -> dict:
         now = now_utc()
         launches = sorted(self.launches.values(), key=lambda item: item.launch_utc, reverse=True)[:30]
-        total_pnl = sum(item.pnl_usd for item in self.closed_trades)
+        realized_pnl = sum(item.pnl_usd for item in self.closed_trades)
+        open_capital = sum(item.wallet_budget_usd for item in self.open_positions.values())
+        closed_count = len(self.closed_trades)
+        wins = sum(1 for item in self.closed_trades if item.pnl_usd > 0)
+        starting_balance = settings.paper_starting_balance_usd
+        cash_balance = None
+        if starting_balance is not None:
+            cash_balance = starting_balance + realized_pnl - open_capital
+
         return {
             "mode": settings.mode,
             "timezone": settings.display_timezone,
             "now_utc": iso_utc(now),
             "now_local": iso_local(now),
             "trade_size_usd": settings.trade_size_usd,
+            "financial": {
+                "starting_balance_usd": starting_balance,
+                "cash_balance_usd": cash_balance,
+                "open_capital_usd": open_capital,
+                "realized_pnl_usd": realized_pnl,
+                "open_positions_count": len(self.open_positions),
+                "closed_trades_count": closed_count,
+                "wins": wins,
+                "losses": closed_count - wins,
+                "win_rate_pct": (wins / closed_count * 100) if closed_count else None,
+            },
             "new": [self._launch_json(item, now) for item in launches],
             "selected": [self._launch_json(item, now) for item in self.selected],
             "rejected": [self._launch_json(item, now) for item in self.rejected],
             "open_positions": [self._position_json(item) for item in self.open_positions.values()],
             "closed_trades": [item.as_json() for item in self.closed_trades],
-            "paper_pnl_usd": total_pnl,
+            "paper_pnl_usd": realized_pnl,
         }
 
     @staticmethod
