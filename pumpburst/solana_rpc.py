@@ -12,6 +12,10 @@ from solders.pubkey import Pubkey
 from .config import settings
 
 
+class SolanaRpcPermanentError(RuntimeError):
+    """Non-retryable HTTP/provider rejection with response details."""
+
+
 @dataclass(slots=True, frozen=True)
 class TokenIdentity:
     mint: str
@@ -77,6 +81,7 @@ class SolanaRpcClient:
             try:
                 async with self._semaphore:
                     response = await self._http().post(self.http_url, json=payload)
+
                 if response.status_code == 429:
                     retry_after = response.headers.get("Retry-After")
                     last_error = RuntimeError(
@@ -91,23 +96,34 @@ class SolanaRpcClient:
                         delay = min(1.0 * (2**attempt), 10.0)
                     await asyncio.sleep(delay)
                     continue
-                if response.status_code == 403:
-                    raise RuntimeError("HTTP 403 RPC blocked")
+
+                if 400 <= response.status_code < 500:
+                    detail = response.text[:500].replace("\n", " ").strip()
+                    raise SolanaRpcPermanentError(
+                        f"HTTP {response.status_code}: {detail or 'empty response body'}"
+                    )
+
                 response.raise_for_status()
                 return response.json()
             except asyncio.CancelledError:
+                raise
+            except SolanaRpcPermanentError:
                 raise
             except Exception as exc:
                 last_error = exc
                 if attempt < 5:
                     await asyncio.sleep(min(0.5 * (2**attempt), 5.0))
+
         raise RuntimeError(f"Solana RPC unavailable: {last_error}")
 
     async def rpc(self, method: str, params) -> object:
         request_id = self._next_id()
-        body = await self._post(
-            {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
-        )
+        try:
+            body = await self._post(
+                {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+            )
+        except Exception as exc:
+            raise RuntimeError(f"Solana {method}: {exc}") from exc
         if not isinstance(body, dict):
             raise RuntimeError(f"Solana {method}: invalid response")
         if body.get("error"):
@@ -117,8 +133,12 @@ class SolanaRpcClient:
     async def transactions(self, signatures: list[str]) -> list[dict | None]:
         if not signatures:
             return []
+
         output: list[dict | None] = []
-        batch_size = settings.dev_history_batch_size
+        # Public RPC providers often accept JSON-RPC batches but impose smaller
+        # request-size limits than the protocol itself. Keep batches conservative.
+        batch_size = min(settings.dev_history_batch_size, 10)
+
         for start in range(0, len(signatures), batch_size):
             chunk = signatures[start : start + batch_size]
             ids: list[int] = []
@@ -141,7 +161,21 @@ class SolanaRpcClient:
                         ],
                     }
                 )
-            body = await self._post(payload)
+
+            try:
+                body = await self._post(payload)
+            except Exception:
+                # Some public providers reject larger JSON-RPC arrays even when
+                # single getTransaction calls work. Fall back safely per tx.
+                for signature in chunk:
+                    try:
+                        output.append(await self.transaction(signature))
+                    except Exception:
+                        output.append(None)
+                if start + batch_size < len(signatures) and settings.solana_rpc_batch_pause_seconds:
+                    await asyncio.sleep(settings.solana_rpc_batch_pause_seconds)
+                continue
+
             if not isinstance(body, list):
                 output.extend([None] * len(chunk))
             else:
@@ -157,8 +191,10 @@ class SolanaRpcClient:
                     else:
                         value = item.get("result")
                         output.append(value if isinstance(value, dict) else None)
+
             if start + batch_size < len(signatures) and settings.solana_rpc_batch_pause_seconds:
                 await asyncio.sleep(settings.solana_rpc_batch_pause_seconds)
+
         return output
 
     async def transaction(self, signature: str) -> dict | None:
@@ -234,20 +270,22 @@ class SolanaRpcClient:
         if mint in self._creator_cache:
             return self._creator_cache[mint]
 
-        # getSignaturesForAddress is newest-first. At migration a busy mint can
-        # already have far more than 50 signatures, so walk toward the oldest
-        # page first and only fetch the oldest transactions, where initialization
-        # lives. This is much cheaper than downloading every swap transaction.
+        # Public providers may reject limit=1000 even though Solana permits it.
+        # Walk newest -> oldest in provider-safe pages. If we cannot reach the
+        # creation region within the bounded scan, return None and fail closed.
+        page_size = min(settings.dev_history_page_size, 100)
+        max_pages = 5
         before: str | None = None
         oldest_page: list[dict] = []
         reached_oldest = False
-        for _ in range(5):
-            rows = await self.signatures_for_address(mint, limit=1000, before=before)
+
+        for _ in range(max_pages):
+            rows = await self.signatures_for_address(mint, limit=page_size, before=before)
             if not rows:
                 reached_oldest = True
                 break
             oldest_page = rows
-            if len(rows) < 1000:
+            if len(rows) < page_size:
                 reached_oldest = True
                 break
             before = str(rows[-1].get("signature") or "") or None
