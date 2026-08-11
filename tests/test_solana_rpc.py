@@ -36,7 +36,7 @@ def test_standard_rpc_creation_detector_covers_pump_and_meteora():
         "meta": {
             "logMessages": [
                 f"Program {settings.meteora_dbc_program_id} invoke [1]",
-                "Program log: Instruction: InitializeVirtualPool",
+                "Program log: Instruction: InitializeVirtualPoolWithSplToken",
             ]
         }
     }
@@ -51,6 +51,29 @@ def test_standard_rpc_creation_detector_covers_pump_and_meteora():
     assert SolanaRpcClient._is_creation(pump_tx)
     assert SolanaRpcClient._is_creation(meteora_tx)
     assert not SolanaRpcClient._is_creation(swap_tx)
+
+
+def test_meteora_creator_uses_dbc_initialize_account_order():
+    mint = "BaseMint1111111111111111111111111111111111"
+    creator = "Creator22222222222222222222222222222222222"
+    tx = {
+        "transaction": {
+            "message": {
+                "instructions": [
+                    {
+                        "programId": settings.meteora_dbc_program_id,
+                        "accounts": [
+                            "Config11111111111111111111111111111111111",
+                            "Authority1111111111111111111111111111111",
+                            creator,
+                            mint,
+                        ],
+                    }
+                ]
+            }
+        }
+    }
+    assert SolanaRpcClient._meteora_creator_from_creation(tx, mint) == creator
 
 
 def test_migration_config_no_longer_requires_helius():
