@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.responses import HTMLResponse
 
 from .config import settings
@@ -11,12 +11,17 @@ from .control import trading_control
 from .dashboard import DASHBOARD_HTML
 from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
+from .migration_runtime import TranscriptMigrationRuntime
 from .runtime import PumpBurstRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
 
-app = FastAPI(title="PumpBurst", version="0.1.0")
-pump_runtime = PumpBurstRuntime(runtime_state)
+app = FastAPI(title="PumpBurst", version="0.2.0")
+pump_runtime = (
+    TranscriptMigrationRuntime(runtime_state)
+    if settings.strategy == "TRANSCRIPT_MIGRATION"
+    else PumpBurstRuntime(runtime_state)
+)
 store: SQLiteStore | None = None
 entry_guard_task: asyncio.Task | None = None
 
@@ -24,13 +29,13 @@ entry_guard_task: asyncio.Task | None = None
 @app.on_event("startup")
 async def startup() -> None:
     global store, entry_guard_task
-    # Safety invariant: every process restart begins PAUSED.
+    # Transcript AUTO BUY=false: every process restart begins PAUSED.
     trading_control.stop()
     store = SQLiteStore(settings.db_path)
     runtime_state.attach_store(store)
 
     if settings.mode != "PAPER":
-        runtime_state.set_feed_status("blocked", "LIVE executor is not implemented/enabled")
+        runtime_state.set_feed_status("blocked", "LIVE execution rămâne dezactivat")
         return
 
     if settings.demo:
@@ -41,10 +46,11 @@ async def startup() -> None:
 
     if settings.market_feed_enabled:
         await pump_runtime.start()
-        entry_guard_task = asyncio.create_task(
-            run_pending_entry_guard(pump_runtime),
-            name="pumpburst-entry-guard",
-        )
+        if settings.strategy == "LEGACY_BURST":
+            entry_guard_task = asyncio.create_task(
+                run_pending_entry_guard(pump_runtime),
+                name="pumpburst-entry-guard",
+            )
     else:
         runtime_state.set_feed_status("disabled", None)
 
@@ -72,6 +78,8 @@ async def health() -> dict:
     return {
         "ok": True,
         "mode": settings.mode,
+        "strategy": settings.strategy,
+        "launchpad": settings.launchpad,
         "timezone": settings.display_timezone,
         "market_feed_enabled": settings.market_feed_enabled,
         "feed_status": runtime_state.feed_status,
@@ -100,6 +108,19 @@ async def control_start() -> dict:
 async def control_stop() -> dict:
     pump_runtime.pause_entries()
     return {"ok": True, "trading": trading_control.as_json()}
+
+
+@app.post("/api/positions/{position_id}/sell")
+async def manual_sell(position_id: str) -> dict:
+    if settings.strategy != "TRANSCRIPT_MIGRATION":
+        raise HTTPException(status_code=400, detail="manual transcript SELL indisponibil în legacy mode")
+    try:
+        trade = await pump_runtime.manual_sell(position_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"SELL PAPER: {type(exc).__name__}: {exc}") from exc
+    return {"ok": True, "trade": trade}
 
 
 def run() -> None:
