@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import base58
 import websockets
 from solders.pubkey import Pubkey
 
@@ -14,6 +16,13 @@ from .solana_rpc import SolanaRpcClient
 from .timeutil import now_utc
 
 UTC = timezone.utc
+
+METEORA_DAMM_V1_DISCRIMINATOR = hashlib.sha256(
+    b"global:migrate_meteora_damm"
+).digest()[:8]
+METEORA_DAMM_V2_DISCRIMINATOR = hashlib.sha256(
+    b"global:migration_damm_v2"
+).digest()[:8]
 
 
 @dataclass(slots=True, frozen=True)
@@ -53,38 +62,59 @@ def _event_time(value) -> datetime:
         return now_utc()
 
 
+def _instruction_data_bytes(instruction: dict) -> bytes | None:
+    data = instruction.get("data")
+    if not isinstance(data, str) or not data:
+        return None
+    try:
+        return base58.b58decode(data)
+    except Exception:
+        return None
+
+
 def extract_meteora_context(
     transaction: dict, logs: list[str]
 ) -> MeteoraMigrationContext | None:
-    """Decode the DBC migration instruction using Meteora's account layout.
+    """Decode the exact DBC migration instruction using Anchor discriminators.
 
     DAMM v1 MigrateMeteoraDammCtx:
       account 0 = virtual_pool, account 7 = token_a_mint (base mint)
     DAMM v2 MigrateDammV2Ctx:
       account 0 = virtual_pool, account 13 = base_mint
 
-    This deliberately avoids guessing from token-balance deltas, which can also
-    contain LP/position NFT mints created during migration.
+    A migration transaction can contain several DBC instructions. Program ID
+    alone is therefore insufficient: reading account 7/13 from the first DBC
+    instruction can misclassify another account (including System Program) as
+    the token mint. Match the 8-byte Anchor discriminator before reading layout.
     """
-    is_v2 = any("Instruction: MigrationDammV2" in line for line in logs)
-    is_v1 = any("Instruction: MigrateMeteoraDamm" in line for line in logs)
-    if not is_v1 and not is_v2:
+    expected: list[tuple[bytes, int]] = []
+    if any("Instruction: MigrateMeteoraDamm" in line for line in logs):
+        expected.append((METEORA_DAMM_V1_DISCRIMINATOR, 7))
+    if any("Instruction: MigrationDammV2" in line for line in logs):
+        expected.append((METEORA_DAMM_V2_DISCRIMINATOR, 13))
+    if not expected:
         return None
 
-    mint_index = 13 if is_v2 else 7
     message = ((transaction.get("transaction") or {}).get("message") or {})
     for instruction in message.get("instructions") or []:
         if not isinstance(instruction, dict):
             continue
         if str(instruction.get("programId") or "") != settings.meteora_dbc_program_id:
             continue
-        accounts = instruction.get("accounts") or []
-        if len(accounts) <= mint_index:
+        raw_data = _instruction_data_bytes(instruction)
+        if raw_data is None:
             continue
-        virtual_pool = str(accounts[0]).strip()
-        mint = str(accounts[mint_index]).strip()
-        if virtual_pool and mint:
-            return MeteoraMigrationContext(virtual_pool=virtual_pool, mint=mint)
+
+        for discriminator, mint_index in expected:
+            if not raw_data.startswith(discriminator):
+                continue
+            accounts = instruction.get("accounts") or []
+            if len(accounts) <= mint_index:
+                continue
+            virtual_pool = str(accounts[0]).strip()
+            mint = str(accounts[mint_index]).strip()
+            if virtual_pool and mint:
+                return MeteoraMigrationContext(virtual_pool=virtual_pool, mint=mint)
     return None
 
 
