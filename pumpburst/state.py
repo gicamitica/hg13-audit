@@ -49,13 +49,8 @@ class RuntimeState:
 
     def upsert_launch(self, launch: LaunchView) -> None:
         self.launches[launch.mint] = launch
-
-        # A mint may transition SELECT -> WATCH/REJECT or REJECT -> WATCH/SELECT.
-        # Keep the dashboard buckets mutually exclusive so stale selections are
-        # never shown as active opportunities after their decision changed.
         self._remove_by_mint(self.selected, launch.mint)
         self._remove_by_mint(self.rejected, launch.mint)
-
         if launch.decision is Decision.SELECT:
             self.selected.appendleft(launch)
         elif launch.decision is Decision.REJECT:
@@ -91,10 +86,15 @@ class RuntimeState:
 
         return {
             "mode": settings.mode,
+            "strategy": settings.strategy,
+            "launchpad": settings.launchpad,
             "timezone": settings.display_timezone,
             "now_utc": iso_utc(now),
             "now_local": iso_local(now),
             "trade_size_usd": settings.trade_size_usd,
+            "buy_amount_sol": settings.buy_amount_sol,
+            "slippage_pct": settings.slippage_pct,
+            "cooldown_seconds": settings.cooldown_seconds,
             "feed": {
                 "status": self.feed_status,
                 "error": self.feed_error,
