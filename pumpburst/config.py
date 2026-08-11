@@ -43,6 +43,13 @@ class Settings(BaseSettings):
     pyth_api_key: str | None = None
     sol_usd_cache_seconds: float = Field(default=5.0, gt=0)
 
+    # ENTRY quality gates learned from the first PAPER batch. A burst must stay
+    # qualified across more than one event, buyers must dominate sell flow, and
+    # a $50 order is rejected when its own curve impact is already too expensive.
+    entry_confirmations_required: int = Field(default=2, ge=1)
+    min_buy_sell_ratio: float = Field(default=2.0, ge=1.0)
+    max_entry_curve_impact_bps: float = Field(default=150.0, gt=0)
+
     # PAPER portfolio / exit safeguards. Bootstrap thresholds remain tunable
     # from the PAPER dataset; the exit loop itself is deterministic.
     max_open_positions: int = Field(default=5, ge=1)
