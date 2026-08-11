@@ -4,7 +4,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from .config import settings
+from .config import reveal_secret, settings
 
 
 @dataclass(slots=True, frozen=True)
@@ -22,13 +22,14 @@ class HeliusClient:
 
     @property
     def configured(self) -> bool:
-        return bool(settings.helius_api_key)
+        return bool(reveal_secret(settings.helius_api_key))
 
     def _url(self) -> str:
-        if not settings.helius_api_key:
+        api_key = reveal_secret(settings.helius_api_key)
+        if not api_key:
             raise RuntimeError("PUMPBURST_HELIUS_API_KEY lipsește")
         separator = "&" if "?" in settings.helius_http_url else "?"
-        return f"{settings.helius_http_url}{separator}api-key={settings.helius_api_key}"
+        return f"{settings.helius_http_url}{separator}api-key={api_key}"
 
     async def rpc(self, method: str, params) -> object:
         self._id += 1
@@ -99,7 +100,6 @@ class HeliusClient:
         return None
 
     async def creator_for_mint(self, mint: str) -> str | None:
-        """Resolve the launcher signer from the mint's oldest creation tx."""
         result = await self.rpc(
             "getTransactionsForAddress",
             [
@@ -124,7 +124,6 @@ class HeliusClient:
         return None
 
     async def count_recent_token_creations(self, wallet: str) -> int:
-        """Count creator launch instructions, early-stopping above the threshold."""
         count = 0
         pagination_token: str | None = None
         for _ in range(3):
