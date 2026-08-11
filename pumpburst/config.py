@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     pumpportal_api_key: str | None = None
     pumpportal_ws_url: str = "wss://pumpportal.fun/api/data"
     pumpportal_trade_url: str = "https://pumpportal.fun/api/trade"
+    pumpportal_service_fee_pct: float = Field(default=1.0, ge=0)
     helius_api_key: str | None = None
     helius_http_url: str = "https://mainnet.helius-rpc.com"
     helius_ws_url: str = "wss://mainnet.helius-rpc.com"
