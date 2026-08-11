@@ -29,10 +29,11 @@ class Settings(BaseSettings):
     network_fee_usd: float = Field(default=0.005, ge=0)
     priority_fee_usd: float = Field(default=0.010, ge=0)
 
-    # Real Pump.fun/Solana market feed. The public Solana endpoint is suitable
-    # for PAPER bootstrap; a dedicated endpoint can be injected later via .env.
+    # Real Pump.fun/Solana market feed. Public Solana RPC is only the PAPER
+    # bootstrap default; a dedicated endpoint can be injected later via .env.
     market_feed_enabled: bool = True
     solana_ws_url: str = "wss://api.mainnet-beta.solana.com"
+    solana_http_url: str = "https://api.mainnet-beta.solana.com"
     pump_program_id: str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
     wrapped_sol_mint: str = "So11111111111111111111111111111111111111112"
 
@@ -42,8 +43,8 @@ class Settings(BaseSettings):
     pyth_api_key: str | None = None
     sol_usd_cache_seconds: float = Field(default=5.0, gt=0)
 
-    # PAPER portfolio / exit safeguards. These are bootstrap thresholds for data
-    # collection and remain tunable from PAPER results.
+    # PAPER portfolio / exit safeguards. Bootstrap thresholds remain tunable
+    # from the PAPER dataset; the exit loop itself is deterministic.
     max_open_positions: int = Field(default=5, ge=1)
     hard_stop_pct: float = Field(default=10.0, gt=0)
     trailing_activation_pct: float = Field(default=5.0, ge=0)
