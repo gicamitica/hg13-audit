@@ -65,7 +65,7 @@ class Settings(BaseSettings):
     # PAPER execution bookkeeping. Slippage above is a tolerance, not forced loss.
     network_fee_usd: float = Field(default=0.005, ge=0)
     max_open_positions: int = Field(default=5, ge=1)
-    db_path: str = "data/pumpburst.sqlite3"
+    db_path: str = "data/pumpburst-migration.sqlite3"
 
     # Legacy launch-burst settings are retained only so old tests/tools remain
     # loadable while the old runtime is kept as a fallback; migration mode does
