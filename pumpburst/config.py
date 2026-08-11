@@ -18,15 +18,41 @@ class Settings(BaseSettings):
     mode: Literal["PAPER", "LIVE"] = "PAPER"
     display_timezone: str = "Europe/Bucharest"
     trade_size_usd: float = Field(default=50.0, gt=0)
-    paper_starting_balance_usd: float | None = Field(default=None, gt=0)
+    paper_starting_balance_usd: float = Field(default=1000.0, gt=0)
 
-    # Configurable because venue fees can change. This is the bootstrap default.
+    # Pump.fun bonding-curve cost model. Venue fee remains configurable because
+    # Pump can change its smart-contract fee schedule.
     protocol_fee_pct: float = Field(default=1.25, ge=0)
     default_buy_slippage_bps: float = Field(default=100.0, ge=0)
     default_sell_slippage_bps: float = Field(default=100.0, ge=0)
     default_latency_ms: int = Field(default=500, ge=0)
     network_fee_usd: float = Field(default=0.005, ge=0)
     priority_fee_usd: float = Field(default=0.010, ge=0)
+
+    # Real Pump.fun/Solana market feed. The public Solana endpoint is suitable
+    # for PAPER bootstrap; a dedicated endpoint can be injected later via .env.
+    market_feed_enabled: bool = True
+    solana_ws_url: str = "wss://api.mainnet-beta.solana.com"
+    pump_program_id: str = "6EF8rrecthR5Dkzon8Nwu78hRvfCKubJ14M5uBEwF6P"
+    wrapped_sol_mint: str = "So11111111111111111111111111111111111111112"
+
+    # SOL/USD conversion for USD-denominated PAPER accounting.
+    pyth_sol_usd_feed_id: str = "ef0d8b6fda2ceba41da15d4095d1da392a0d2f8ed0c6c7bc0f4cfac8c280b56d"
+    pyth_hermes_url: str = "https://hermes.pyth.network"
+    pyth_api_key: str | None = None
+    sol_usd_cache_seconds: float = Field(default=5.0, gt=0)
+
+    # PAPER portfolio / exit safeguards. These are bootstrap thresholds for data
+    # collection and remain tunable from PAPER results.
+    max_open_positions: int = Field(default=5, ge=1)
+    hard_stop_pct: float = Field(default=10.0, gt=0)
+    trailing_activation_pct: float = Field(default=5.0, ge=0)
+    trailing_drawdown_pct: float = Field(default=8.0, gt=0)
+    max_hold_seconds: float = Field(default=120.0, gt=0)
+    stale_exit_seconds: float = Field(default=30.0, gt=0)
+    negative_momentum_confirmations: int = Field(default=2, ge=1)
+
+    db_path: str = "data/pumpburst.sqlite3"
 
     ui_host: str = "0.0.0.0"
     ui_port: int = Field(default=8091, ge=1, le=65535)
