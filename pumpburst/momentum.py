@@ -2,7 +2,9 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+import math
 
+from .config import settings
 from .models import Decision, MomentumState
 
 
@@ -30,7 +32,7 @@ class MomentumResult:
 
 
 class BurstEngine:
-    """Bootstrap momentum detector. Thresholds are intentionally tunable from PAPER data."""
+    """Launch momentum detector with confirmation and flow-quality gates."""
 
     def __init__(
         self,
@@ -42,6 +44,8 @@ class BurstEngine:
         min_trades_per_sec: float = 1.5,
         min_net_flow_sol_per_sec: float = 0.05,
         min_acceleration_pct_s2: float = 0.02,
+        min_buy_sell_ratio: float | None = None,
+        confirmations_required: int | None = None,
     ) -> None:
         self.min_age_ms = min_age_ms
         self.max_age_ms = max_age_ms
@@ -50,15 +54,31 @@ class BurstEngine:
         self.min_trades_per_sec = min_trades_per_sec
         self.min_net_flow_sol_per_sec = min_net_flow_sol_per_sec
         self.min_acceleration_pct_s2 = min_acceleration_pct_s2
+        self.min_buy_sell_ratio = (
+            settings.min_buy_sell_ratio if min_buy_sell_ratio is None else min_buy_sell_ratio
+        )
+        self.confirmations_required = (
+            settings.entry_confirmations_required
+            if confirmations_required is None
+            else confirmations_required
+        )
         self.samples: deque[MarketSample] = deque(maxlen=64)
+        self._qualifying_streak = 0
 
     @staticmethod
     def _pct_change(start: float, end: float) -> float:
         return ((end / start) - 1) * 100 if start > 0 else 0.0
 
+    @staticmethod
+    def _buy_sell_ratio(buy_rate: float, sell_rate: float) -> float:
+        if sell_rate <= 1e-12:
+            return math.inf if buy_rate > 0 else 0.0
+        return buy_rate / sell_rate
+
     def add(self, sample: MarketSample) -> MomentumResult:
         self.samples.append(sample)
         if len(self.samples) < 2:
+            self._qualifying_streak = 0
             return self._result(Decision.WATCH, MomentumState.BUILDING, "collecting first samples")
 
         first = self.samples[0]
@@ -69,6 +89,7 @@ class BurstEngine:
         buy_rate = max(last.buy_sol_total - first.buy_sol_total, 0.0) / duration_s
         sell_rate = max(last.sell_sol_total - first.sell_sol_total, 0.0) / duration_s
         net_flow = buy_rate - sell_rate
+        buy_sell_ratio = self._buy_sell_ratio(buy_rate, sell_rate)
         velocity = price_change / duration_s
 
         acceleration = 0.0
@@ -91,6 +112,7 @@ class BurstEngine:
         )
 
         if last.elapsed_ms < self.min_age_ms or len(self.samples) < self.min_samples:
+            self._qualifying_streak = 0
             return MomentumResult(
                 Decision.WATCH,
                 MomentumState.BUILDING,
@@ -105,17 +127,33 @@ class BurstEngine:
             failures.append(f"trades {trades_per_sec:.1f}/s < {self.min_trades_per_sec:.1f}/s")
         if net_flow < self.min_net_flow_sol_per_sec:
             failures.append(f"net flow {net_flow:+.3f} SOL/s < {self.min_net_flow_sol_per_sec:.3f}")
+        if buy_sell_ratio < self.min_buy_sell_ratio:
+            failures.append(f"buy/sell {buy_sell_ratio:.2f}x < {self.min_buy_sell_ratio:.2f}x")
         if acceleration < self.min_acceleration_pct_s2:
             failures.append(f"accel {acceleration:+.3f}%/s² < {self.min_acceleration_pct_s2:.3f}")
 
         if not failures:
+            self._qualifying_streak += 1
+            burst_text = (
+                f"move {price_change:+.1f}%, {trades_per_sec:.1f} tx/s, "
+                f"buy/sell {buy_sell_ratio:.2f}x, net {net_flow:+.3f} SOL/s, "
+                f"accel {acceleration:+.3f}%/s²"
+            )
+            if self._qualifying_streak < self.confirmations_required:
+                return MomentumResult(
+                    Decision.WATCH,
+                    MomentumState.CONTINUE,
+                    f"confirm burst {self._qualifying_streak}/{self.confirmations_required}: {burst_text}",
+                    **metrics,
+                )
             return MomentumResult(
                 Decision.SELECT,
                 MomentumState.CONTINUE,
-                f"burst: move {price_change:+.1f}%, {trades_per_sec:.1f} tx/s, net {net_flow:+.3f} SOL/s, accel {acceleration:+.3f}%/s²",
+                f"burst confirmat {self._qualifying_streak}/{self.confirmations_required}: {burst_text}",
                 **metrics,
             )
 
+        self._qualifying_streak = 0
         if last.elapsed_ms >= self.max_age_ms:
             return MomentumResult(
                 Decision.REJECT,
