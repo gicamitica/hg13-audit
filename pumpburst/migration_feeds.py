@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import websockets
+from solders.pubkey import Pubkey
 
 from .config import reveal_secret, settings
 from .solana_rpc import SolanaRpcClient
@@ -33,6 +35,12 @@ class PumpTokenHint:
     creator: str | None = None
 
 
+@dataclass(slots=True, frozen=True)
+class MeteoraMigrationContext:
+    virtual_pool: str
+    mint: str
+
+
 def _event_time(value) -> datetime:
     if value is None:
         return now_utc()
@@ -45,27 +53,38 @@ def _event_time(value) -> datetime:
         return now_utc()
 
 
-def extract_meteora_mint(transaction: dict) -> str | None:
-    """Pick the migrated base mint while ignoring quote and newly-created LP mints."""
-    meta = transaction.get("meta") or {}
-    post = meta.get("postTokenBalances") or []
-    pre = meta.get("preTokenBalances") or []
-    excluded = {settings.wrapped_sol_mint, settings.usdc_mint, settings.usdt_mint}
-    post_mints = {
-        str(item.get("mint"))
-        for item in post
-        if item.get("mint") and item.get("mint") not in excluded
-    }
-    pre_mints = {
-        str(item.get("mint"))
-        for item in pre
-        if item.get("mint") and item.get("mint") not in excluded
-    }
-    persisted = sorted(post_mints & pre_mints)
-    if len(persisted) == 1:
-        return persisted[0]
-    if len(post_mints) == 1:
-        return next(iter(post_mints))
+def extract_meteora_context(
+    transaction: dict, logs: list[str]
+) -> MeteoraMigrationContext | None:
+    """Decode the DBC migration instruction using Meteora's account layout.
+
+    DAMM v1 MigrateMeteoraDammCtx:
+      account 0 = virtual_pool, account 7 = token_a_mint (base mint)
+    DAMM v2 MigrateDammV2Ctx:
+      account 0 = virtual_pool, account 13 = base_mint
+
+    This deliberately avoids guessing from token-balance deltas, which can also
+    contain LP/position NFT mints created during migration.
+    """
+    is_v2 = any("Instruction: MigrationDammV2" in line for line in logs)
+    is_v1 = any("Instruction: MigrateMeteoraDamm" in line for line in logs)
+    if not is_v1 and not is_v2:
+        return None
+
+    mint_index = 13 if is_v2 else 7
+    message = ((transaction.get("transaction") or {}).get("message") or {})
+    for instruction in message.get("instructions") or []:
+        if not isinstance(instruction, dict):
+            continue
+        if str(instruction.get("programId") or "") != settings.meteora_dbc_program_id:
+            continue
+        accounts = instruction.get("accounts") or []
+        if len(accounts) <= mint_index:
+            continue
+        virtual_pool = str(accounts[0]).strip()
+        mint = str(accounts[mint_index]).strip()
+        if virtual_pool and mint:
+            return MeteoraMigrationContext(virtual_pool=virtual_pool, mint=mint)
     return None
 
 
@@ -187,6 +206,12 @@ class MeteoraMigrationFeed:
         "Instruction: MigrationDammV2",
     )
 
+    # Anchor discriminator (8) + VolatilityTracker (64) + config pubkey (32).
+    # PoolState then stores creator (32) followed by base_mint (32).
+    POOL_CREATOR_OFFSET = 8 + 64 + 32
+    POOL_BASE_MINT_OFFSET = POOL_CREATOR_OFFSET + 32
+    POOL_IDENTITY_END = POOL_BASE_MINT_OFFSET + 32
+
     def __init__(self, rpc: SolanaRpcClient, on_event, on_status) -> None:
         self.rpc = rpc
         self.on_event = on_event
@@ -205,6 +230,33 @@ class MeteoraMigrationFeed:
     @classmethod
     def looks_like_migration(cls, logs: list[str]) -> bool:
         return any(marker in line for line in logs for marker in cls.MIGRATION_MARKERS)
+
+    async def pool_identity(self, virtual_pool: str) -> tuple[str, str] | None:
+        result = await self.rpc.rpc(
+            "getAccountInfo",
+            [virtual_pool, {"encoding": "base64", "commitment": "confirmed"}],
+        )
+        if not isinstance(result, dict):
+            return None
+        value = result.get("value")
+        if not isinstance(value, dict):
+            return None
+        encoded = value.get("data")
+        if not isinstance(encoded, list) or not encoded:
+            return None
+        raw = base64.b64decode(str(encoded[0]))
+        if len(raw) < self.POOL_IDENTITY_END:
+            return None
+
+        creator = str(
+            Pubkey.from_bytes(
+                raw[self.POOL_CREATOR_OFFSET : self.POOL_BASE_MINT_OFFSET]
+            )
+        )
+        base_mint = str(
+            Pubkey.from_bytes(raw[self.POOL_BASE_MINT_OFFSET : self.POOL_IDENTITY_END])
+        )
+        return creator, base_mint
 
     async def run(self) -> None:
         backoff = 1.0
@@ -249,15 +301,25 @@ class MeteoraMigrationFeed:
                         transaction = await self.rpc.transaction(str(signature))
                         if not transaction:
                             continue
-                        mint = extract_meteora_mint(transaction)
-                        if not mint:
+
+                        context = extract_meteora_context(transaction, logs)
+                        if context is None:
                             continue
+                        identity = await self.pool_identity(context.virtual_pool)
+                        if identity is None:
+                            continue
+                        creator, pool_base_mint = identity
+                        if pool_base_mint != context.mint:
+                            continue
+
                         await self.on_event(
                             MigrationEvent(
                                 source="METEORA",
-                                mint=mint,
+                                mint=pool_base_mint,
                                 signature=str(signature),
                                 occurred_utc=_event_time(transaction.get("blockTime")),
+                                pool_address=context.virtual_pool,
+                                creator=creator,
                             )
                         )
             except asyncio.CancelledError:
