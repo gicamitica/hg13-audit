@@ -145,12 +145,58 @@ class TranscriptMigrationRuntime:
         trading_control.start()
 
     async def _identity(self, event: MigrationEvent) -> TokenIdentity:
-        return await self.rpc.token_identity(
-            event.mint,
-            name_hint=event.name,
-            symbol_hint=event.symbol,
-            creator_hint=event.creator,
+        """Resolve only identity fields required by transcript safety filters.
+
+        Token decimals are execution data, not a filter input. Public RPCs can
+        briefly lag getTokenSupply for a just-migrated mint, so resolving
+        decimals here would incorrectly reject otherwise-verifiable candidates.
+        Decimals are resolved later, immediately before PAPER BUY.
+        """
+        name = (event.name or "").strip()
+        symbol = (event.symbol or "").strip()
+
+        if not name or not symbol:
+            metadata: tuple[str, str] | None = None
+            try:
+                metadata = await self.rpc._metaplex_name_symbol(event.mint)
+            except Exception:
+                metadata = None
+            if metadata is None:
+                try:
+                    metadata = await self.rpc._token2022_name_symbol(event.mint)
+                except Exception:
+                    metadata = None
+            if metadata:
+                meta_name, meta_symbol = metadata
+                name = name or meta_name
+                symbol = symbol or meta_symbol
+
+        if not name or not symbol:
+            raise RuntimeError("token name/symbol metadata indisponibilă")
+
+        creator = event.creator or await self.rpc.creator_for_mint(event.mint)
+        return TokenIdentity(
+            mint=event.mint,
+            name=name,
+            symbol=symbol,
+            decimals=-1,
+            creator=creator,
         )
+
+    async def _buy_decimals(self, mint: str) -> int:
+        """Resolve decimals at execution time with a short propagation retry."""
+        last_error: Exception | None = None
+        for attempt in range(6):
+            try:
+                decimals = await self.rpc.token_decimals(mint)
+                if decimals < 0:
+                    raise RuntimeError("token decimals invalid")
+                return decimals
+            except Exception as exc:
+                last_error = exc
+                if attempt < 5:
+                    await asyncio.sleep(0.25 * (attempt + 1))
+        raise RuntimeError(f"token decimals indisponibile pentru BUY: {last_error}")
 
     async def on_migration(self, event: MigrationEvent) -> None:
         self.state.note_feed_event()
@@ -162,9 +208,8 @@ class TranscriptMigrationRuntime:
         try:
             identity = await self._identity(event)
         except Exception as exc:
-            # Name/symbol/decimals/creator are safety inputs, not cosmetic data.
-            # Do not bypass the transcript filters when standard RPC cannot prove
-            # the token identity.
+            # Name/symbol/creator are safety inputs. Do not bypass transcript
+            # filters when standard RPC/feed data cannot prove token identity.
             fallback_name = event.name or event.symbol or event.mint[:8]
             fallback_symbol = event.symbol or event.name or event.mint[:6]
             view = LaunchView(
@@ -273,10 +318,11 @@ class TranscriptMigrationRuntime:
     async def _paper_buy(
         self, view: LaunchView, identity: TokenIdentity, event: MigrationEvent
     ) -> None:
-        if identity.decimals < 0:
-            raise RuntimeError("token decimals invalid")
+        decimals = identity.decimals
+        if decimals < 0:
+            decimals = await self._buy_decimals(event.mint)
         quote = await self._entry_quote(event.mint)
-        token_quantity = quote.out_amount / (10**identity.decimals)
+        token_quantity = quote.out_amount / (10**decimals)
         sol_usd = await sol_usd_oracle.price()
         position = self.executor.open_quoted(
             mint=event.mint,
@@ -287,7 +333,7 @@ class TranscriptMigrationRuntime:
             sol_usd=sol_usd,
             actual_price_impact_bps=quote.price_impact_pct * 100,
             metadata={
-                "token_decimals": identity.decimals,
+                "token_decimals": decimals,
                 "token_quantity_raw": quote.out_amount,
                 "creator": identity.creator,
                 "dev_token_count": view.dev_token_count,
