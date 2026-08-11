@@ -2,7 +2,7 @@ from pumpburst.config import settings
 from pumpburst.migration_feeds import (
     MeteoraMigrationFeed,
     PumpPortalMigrationFeed,
-    extract_meteora_mint,
+    extract_meteora_context,
 )
 
 
@@ -15,23 +15,56 @@ def test_meteora_migration_marker():
     )
 
 
-def test_extract_migrated_mint_ignores_quote_and_new_lp():
+def test_extract_meteora_damm_v1_base_mint_from_instruction_accounts():
+    virtual_pool = "VirtualPool11111111111111111111111111111111"
     base = "BaseMint1111111111111111111111111111111111"
-    lp = "LpMint222222222222222222222222222222222222"
+    accounts = [f"Account{i}" for i in range(8)]
+    accounts[0] = virtual_pool
+    accounts[7] = base
     tx = {
-        "meta": {
-            "preTokenBalances": [
-                {"mint": base},
-                {"mint": settings.wrapped_sol_mint},
-            ],
-            "postTokenBalances": [
-                {"mint": base},
-                {"mint": settings.wrapped_sol_mint},
-                {"mint": lp},
-            ],
+        "transaction": {
+            "message": {
+                "instructions": [
+                    {"programId": settings.meteora_dbc_program_id, "accounts": accounts}
+                ]
+            }
         }
     }
-    assert extract_meteora_mint(tx) == base
+    context = extract_meteora_context(
+        tx, ["Program log: Instruction: MigrateMeteoraDamm"]
+    )
+    assert context is not None
+    assert context.virtual_pool == virtual_pool
+    assert context.mint == base
+
+
+def test_extract_meteora_damm_v2_base_mint_from_instruction_accounts():
+    virtual_pool = "VirtualPool11111111111111111111111111111111"
+    base = "BaseMint2222222222222222222222222222222222"
+    accounts = [f"Account{i}" for i in range(14)]
+    accounts[0] = virtual_pool
+    accounts[13] = base
+    tx = {
+        "transaction": {
+            "message": {
+                "instructions": [
+                    {"programId": settings.meteora_dbc_program_id, "accounts": accounts}
+                ]
+            }
+        }
+    }
+    context = extract_meteora_context(
+        tx, ["Program log: Instruction: MigrationDammV2"]
+    )
+    assert context is not None
+    assert context.virtual_pool == virtual_pool
+    assert context.mint == base
+
+
+def test_meteora_pool_identity_offsets_follow_official_pool_state_layout():
+    assert MeteoraMigrationFeed.POOL_CREATOR_OFFSET == 104
+    assert MeteoraMigrationFeed.POOL_BASE_MINT_OFFSET == 136
+    assert MeteoraMigrationFeed.POOL_IDENTITY_END == 168
 
 
 def test_pumpportal_creation_cache_enriches_later_migration():
