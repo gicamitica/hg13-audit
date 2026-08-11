@@ -81,8 +81,15 @@ class PaperExecutor(ExecutionEngine):
         pnl = net_exit - position.wallet_budget_usd
         return_pct = (pnl / position.wallet_budget_usd) * 100
         closed_utc = now_utc()
-        opened_mono = int(position.metadata.get("opened_monotonic_ms", monotonic_ms()))
-        hold_ms = max(0, monotonic_ms() - opened_mono)
+
+        # Use monotonic time when the position belongs to this process lifetime;
+        # fall back to UTC duration after a service restart.
+        current_mono = monotonic_ms()
+        opened_mono = position.metadata.get("opened_monotonic_ms")
+        if isinstance(opened_mono, (int, float)) and 0 <= opened_mono <= current_mono:
+            hold_ms = max(0, int(current_mono - opened_mono))
+        else:
+            hold_ms = max(0, int((closed_utc - position.opened_utc).total_seconds() * 1000))
 
         return ClosedTrade(
             position_id=position.position_id,
