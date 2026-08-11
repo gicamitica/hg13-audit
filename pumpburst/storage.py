@@ -100,6 +100,20 @@ class SQLiteStore:
             ).fetchall()
         return [self._trade_from_payload(row[0]) for row in rows]
 
+    def ledger_summary(self) -> tuple[float, int, int]:
+        """Return realized P&L, closed count, win count across the full ledger."""
+        with self._lock:
+            rows = self._db.execute("SELECT payload FROM closed_trades").fetchall()
+        realized = 0.0
+        wins = 0
+        for (payload,) in rows:
+            value = json.loads(payload)
+            pnl = float(value.get("pnl_usd", 0.0))
+            realized += pnl
+            if pnl > 0:
+                wins += 1
+        return realized, len(rows), wins
+
     def close(self) -> None:
         with self._lock:
             self._db.close()
