@@ -50,6 +50,9 @@ class Settings(BaseSettings):
     exit_guard_trailing_drawdown_pct: float = Field(default=20.0, gt=0, le=100)
     exit_guard_big_winner_activation_pct: float = Field(default=100.0, ge=0)
     exit_guard_big_winner_drawdown_pct: float = Field(default=15.0, gt=0, le=100)
+    # Any winning position that stops making a new executable-quote peak for
+    # this long is closed 100% to avoid holding a stalled winner into a rugpull.
+    exit_guard_profit_stall_seconds: float = Field(default=30.0, gt=0)
     exit_guard_unsellable_writeoff_seconds: float = Field(default=60.0, gt=0)
     exit_guard_mark_history_limit: int = Field(default=120, ge=10, le=2000)
 
