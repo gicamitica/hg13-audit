@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 from pumpburst.config import settings
 from pumpburst.migration_exit_guard import MigrationExitGuard
 from pumpburst.models import Position
+from pumpburst.safe_migration_runtime import SafeMigrationRuntime
 
 
 def position() -> Position:
@@ -66,7 +67,7 @@ def test_big_winner_trailing_protects_peak():
     pullback = guard.evaluate(position=p, return_pct=110.0, sell_impact_pct=1.0)
     assert high.reason is None
     assert pullback.reason is not None
-    assert "BIG-WINNER" in pullback.reason
+    assert "TRAIL" in pullback.reason
 
 
 def test_profit_stall_exits_after_30_seconds_without_new_peak(monkeypatch):
@@ -75,6 +76,7 @@ def test_profit_stall_exits_after_30_seconds_without_new_peak(monkeypatch):
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     first = guard.evaluate(position=p, return_pct=20.0, sell_impact_pct=1.0, now=t0)
     before = guard.evaluate(
@@ -103,6 +105,7 @@ def test_meaningful_profit_peak_resets_stall_timer(monkeypatch):
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     guard.evaluate(position=p, return_pct=10.0, sell_impact_pct=1.0, now=t0)
     new_peak = guard.evaluate(
@@ -136,6 +139,7 @@ def test_micro_peak_does_not_reset_stall_timer(monkeypatch):
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     guard.evaluate(position=p, return_pct=20.0, sell_impact_pct=1.0, now=t0)
     micro_peak = guard.evaluate(
@@ -162,6 +166,7 @@ def test_loss_stall_exits_after_30_seconds_continuously_below_zero(monkeypatch):
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     first = guard.evaluate(position=p, return_pct=-2.0, sell_impact_pct=1.0, now=t0)
     before = guard.evaluate(
@@ -189,6 +194,7 @@ def test_loss_improvement_while_still_negative_does_not_reset_timer(monkeypatch)
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     guard.evaluate(position=p, return_pct=-12.0, sell_impact_pct=1.0, now=t0)
     improving = guard.evaluate(
@@ -214,6 +220,7 @@ def test_loss_stall_resets_after_recovery_to_profit(monkeypatch):
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     guard.evaluate(position=p, return_pct=-5.0, sell_impact_pct=1.0, now=t0)
     recovery = guard.evaluate(
@@ -241,6 +248,7 @@ def test_profit_stall_disarms_when_position_leaves_profit(monkeypatch):
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+    p.opened_utc = t0
 
     guard.evaluate(position=p, return_pct=5.0, sell_impact_pct=1.0, now=t0)
     loss = guard.evaluate(
@@ -260,3 +268,77 @@ def test_profit_stall_disarms_when_position_leaves_profit(monkeypatch):
     assert back_to_profit.reason is None
     assert p.metadata["exit_guard_profit_stall_seconds"] == 0.0
     assert p.metadata["exit_guard_loss_stall_seconds"] == 0.0
+
+
+def test_early_trailing_exits_after_eight_percent_peak_and_five_pp_drop(monkeypatch):
+    monkeypatch.setattr(settings, "exit_guard_early_trailing_activation_pct", 8.0)
+    monkeypatch.setattr(settings, "exit_guard_early_trailing_drawdown_pp", 5.0)
+    monkeypatch.setattr(settings, "exit_guard_fast_window_seconds", 60.0)
+    p = position()
+    guard = MigrationExitGuard()
+    t0 = datetime(2026, 8, 12, 13, 15, 51, tzinfo=timezone.utc)
+    p.opened_utc = t0
+
+    peak = guard.evaluate(
+        position=p, return_pct=11.24, sell_impact_pct=0.1, now=t0 + timedelta(seconds=12)
+    )
+    pullback = guard.evaluate(
+        position=p, return_pct=6.20, sell_impact_pct=0.2, now=t0 + timedelta(seconds=14)
+    )
+
+    assert peak.reason is None
+    assert pullback.reason is not None
+    assert "EARLY TRAIL" in pullback.reason
+
+
+def test_early_liquidity_cliff_exits_above_five_percent_sell_impact(monkeypatch):
+    monkeypatch.setattr(settings, "exit_guard_early_max_sell_impact_pct", 5.0)
+    monkeypatch.setattr(settings, "exit_guard_fast_window_seconds", 60.0)
+    p = position()
+    t0 = datetime(2026, 8, 12, 13, 15, 51, tzinfo=timezone.utc)
+    p.opened_utc = t0
+
+    decision = MigrationExitGuard().evaluate(
+        position=p,
+        return_pct=3.0,
+        sell_impact_pct=5.1,
+        now=t0 + timedelta(seconds=18),
+    )
+
+    assert decision.reason is not None
+    assert "EARLY LIQUIDITY" in decision.reason
+
+
+def test_early_rules_do_not_change_normal_behavior_after_first_minute(monkeypatch):
+    monkeypatch.setattr(settings, "exit_guard_fast_window_seconds", 60.0)
+    monkeypatch.setattr(settings, "exit_guard_early_max_sell_impact_pct", 5.0)
+    monkeypatch.setattr(settings, "exit_guard_early_trailing_activation_pct", 8.0)
+    monkeypatch.setattr(settings, "exit_guard_early_trailing_drawdown_pp", 5.0)
+    p = position()
+    guard = MigrationExitGuard()
+    t0 = datetime(2026, 8, 12, 13, 15, 51, tzinfo=timezone.utc)
+    p.opened_utc = t0
+
+    guard.evaluate(
+        position=p, return_pct=10.0, sell_impact_pct=1.0, now=t0 + timedelta(seconds=10)
+    )
+    after_window = guard.evaluate(
+        position=p, return_pct=4.0, sell_impact_pct=6.0, now=t0 + timedelta(seconds=61)
+    )
+
+    assert after_window.reason is None
+
+
+def test_post_buy_monitor_cadence_is_one_two_then_normal(monkeypatch):
+    monkeypatch.setattr(settings, "exit_guard_fastest_window_seconds", 30.0)
+    monkeypatch.setattr(settings, "exit_guard_fast_window_seconds", 60.0)
+    monkeypatch.setattr(settings, "exit_guard_fastest_interval_seconds", 1.0)
+    monkeypatch.setattr(settings, "exit_guard_fast_interval_seconds", 2.0)
+    monkeypatch.setattr(settings, "monitor_interval_seconds", 5.0)
+    p = position()
+    t0 = datetime(2026, 8, 12, 13, 15, 51, tzinfo=timezone.utc)
+    p.opened_utc = t0
+
+    assert SafeMigrationRuntime._post_buy_monitor_interval(p, t0 + timedelta(seconds=10)) == 1.0
+    assert SafeMigrationRuntime._post_buy_monitor_interval(p, t0 + timedelta(seconds=40)) == 2.0
+    assert SafeMigrationRuntime._post_buy_monitor_interval(p, t0 + timedelta(seconds=61)) == 5.0
