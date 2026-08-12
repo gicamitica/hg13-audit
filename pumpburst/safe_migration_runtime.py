@@ -18,7 +18,7 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
     """Race-safe migration runtime with post-buy anti-rug protection.
 
     The base runtime remains the source of feed discovery, identity resolution,
-    transcript filters and pre-buy RugGuard.  This subclass makes the actual
+    transcript filters and pre-buy RugGuard. This subclass makes the actual
     entry decision atomic and adds deterministic automatic PAPER exits.
     """
 
@@ -27,6 +27,24 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
         self._entry_lock = asyncio.Lock()
         self._exit_lock = asyncio.Lock()
         self.exit_guard = MigrationExitGuard()
+
+    def resume_entries(self) -> None:
+        """Start a fresh trading session without touching PAPER ledger state."""
+        self.filters.reset_session()
+        # Preserve duplicate protection for positions already open across STOP/START
+        # when their full token name is available in metadata.
+        for position in self.state.open_positions.values():
+            token_name = position.metadata.get("token_name")
+            if isinstance(token_name, str) and token_name.strip():
+                self.filters.mark_name(token_name)
+        self.state.reset_trading_session()
+        trading_control.start()
+
+    async def on_migration(self, event: MigrationEvent) -> None:
+        """Count/process each signature or mint once; feed retries do not inflate EVENTS."""
+        if event.signature in self._seen_signatures or event.mint in self._seen_mints:
+            return
+        await super().on_migration(event)
 
     async def _mint_authorities(self, mint: str) -> tuple[str | None, str | None]:
         """Retry just-migrated mint propagation before failing closed."""
@@ -69,6 +87,11 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
                     f"{settings.migration_fresh_seconds:.1f}s"
                 )
 
+            # Duplicate-name gating belongs inside the same atomic entry lock as BUY.
+            # Static rejects and failed RugGuard attempts never consume a name.
+            if self.filters.is_duplicate(identity.name):
+                raise RuntimeError("duplicate name în sesiunea START")
+
             now_mono = monotonic_ms()
             cooldown_ms = int(settings.cooldown_seconds * 1000)
             elapsed_since_buy = now_mono - self._last_buy_mono_ms
@@ -87,7 +110,7 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
             token_quantity = quote.out_amount / (10**risk.decimals)
             sol_usd = await sol_usd_oracle.price()
 
-            # Final commit fence.  No await is allowed between this check and
+            # Final commit fence. No await is allowed between this check and
             # state.add_position(), so STOP cannot race the actual PAPER commit.
             if (
                 not trading_control.enabled
@@ -105,6 +128,7 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
                 sol_usd=sol_usd,
                 actual_price_impact_bps=quote.price_impact_pct * 10_000,
                 metadata={
+                    "token_name": identity.name,
                     "token_decimals": risk.decimals,
                     "token_quantity_raw": quote.out_amount,
                     "creator": identity.creator,
@@ -123,6 +147,8 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
                 raise RuntimeError("cash PAPER insuficient")
 
             self.state.add_position(position)
+            # Commit duplicate memory only after the PAPER position exists.
+            self.filters.mark_name(identity.name)
             self._last_buy_mono_ms = monotonic_ms()
             view.reason = (
                 f"PAPER BUY {settings.buy_amount_sol:.3f} SOL | {event.source} migration | "
