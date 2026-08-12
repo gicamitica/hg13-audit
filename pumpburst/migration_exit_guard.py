@@ -33,6 +33,8 @@ class MigrationExitGuard:
     ) -> ExitGuardDecision:
         meta = position.metadata
         now = now or now_utc()
+        age_seconds = max(0.0, (now - position.opened_utc).total_seconds())
+        in_fast_window = age_seconds <= settings.exit_guard_fast_window_seconds
 
         # Exact absolute peak for trailing protection.
         previous_peak_raw = meta.get("exit_guard_peak_return_pct")
@@ -138,6 +140,19 @@ class MigrationExitGuard:
             meta["exit_guard_status"] = reason
             return ExitGuardDecision(reason, peak_return_pct, confirmations)
 
+        # First-minute liquidity cliff. This is deliberately stricter than the
+        # normal 15% impact rule and only applies after a position already exists.
+        if (
+            in_fast_window
+            and sell_impact_pct > settings.exit_guard_early_max_sell_impact_pct
+        ):
+            reason = (
+                f"EXIT GUARD EARLY LIQUIDITY: SELL impact {sell_impact_pct:.2f}% > "
+                f"{settings.exit_guard_early_max_sell_impact_pct:.2f}%"
+            )
+            meta["exit_guard_status"] = reason
+            return ExitGuardDecision(reason, peak_return_pct, confirmations)
+
         if sell_impact_pct > settings.exit_guard_max_sell_impact_pct:
             reason = (
                 f"EXIT GUARD LIQUIDITY: SELL impact {sell_impact_pct:.2f}% > "
@@ -150,6 +165,21 @@ class MigrationExitGuard:
             reason = (
                 f"EXIT GUARD HARD STOP {return_pct:+.2f}% "
                 f"x{confirmations}"
+            )
+            meta["exit_guard_status"] = reason
+            return ExitGuardDecision(reason, peak_return_pct, confirmations)
+
+        # Early anti-rug trailing uses absolute percentage-point drawdown from
+        # the best executable return. It is active only during the first minute.
+        early_drawdown_pp = peak_return_pct - return_pct
+        if (
+            in_fast_window
+            and peak_return_pct >= settings.exit_guard_early_trailing_activation_pct
+            and early_drawdown_pp >= settings.exit_guard_early_trailing_drawdown_pp
+        ):
+            reason = (
+                f"EXIT GUARD EARLY TRAIL: peak {peak_return_pct:+.2f}% "
+                f"drawdown {early_drawdown_pp:.2f}pp"
             )
             meta["exit_guard_status"] = reason
             return ExitGuardDecision(reason, peak_return_pct, confirmations)
