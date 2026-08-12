@@ -22,8 +22,10 @@ class RuntimeState:
         self.wins_total = 0
         self.feed_status = "idle"
         self.feed_error: str | None = None
-        # feed_events is intentionally the current START-session unique-event count.
-        # feed_events_total survives START/STOP inside the same process for diagnostics.
+        # feed_events is the current START-session unique-event count.
+        # feed_events_total survives START/STOP inside the same process and also
+        # counts unique late/paused feed deliveries that are intentionally ignored
+        # by the current trading session.
         self.feed_events = 0
         self.feed_events_total = 0
         self.feed_session_started_utc: str | None = None
@@ -51,8 +53,10 @@ class RuntimeState:
         self.selected.clear()
         self.rejected.clear()
 
-    def note_feed_event(self) -> None:
-        self.feed_events += 1
+    def note_feed_event(self, *, session: bool = True) -> None:
+        """Count one unique feed delivery, optionally in the active START session."""
+        if session:
+            self.feed_events += 1
         self.feed_events_total += 1
         self.last_feed_event_utc = iso_utc()
 
@@ -125,7 +129,7 @@ class RuntimeState:
                 "status": self.feed_status,
                 "error": self.feed_error,
                 # Backward-compatible `events` now has an unambiguous meaning:
-                # unique migrations observed since the current START.
+                # unique migrations belonging to the current START session.
                 "events": self.feed_events,
                 "events_since_start": self.feed_events,
                 "events_total": self.feed_events_total,
