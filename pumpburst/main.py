@@ -11,14 +11,14 @@ from .control import trading_control
 from .dashboard import DASHBOARD_HTML
 from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
-from .migration_runtime import TranscriptMigrationRuntime
 from .runtime import PumpBurstRuntime
+from .safe_migration_runtime import SafeMigrationRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
 
-app = FastAPI(title="PumpBurst", version="0.2.0")
+app = FastAPI(title="PumpBurst", version="0.3.0")
 pump_runtime = (
-    TranscriptMigrationRuntime(runtime_state)
+    SafeMigrationRuntime(runtime_state)
     if settings.strategy == "TRANSCRIPT_MIGRATION"
     else PumpBurstRuntime(runtime_state)
 )
@@ -29,7 +29,7 @@ entry_guard_task: asyncio.Task | None = None
 @app.on_event("startup")
 async def startup() -> None:
     global store, entry_guard_task
-    # Transcript AUTO BUY=false: every process restart begins PAUSED.
+    # Every process restart begins PAUSED; feeds/exits may still stay online.
     trading_control.stop()
     store = SQLiteStore(settings.db_path)
     runtime_state.attach_store(store)
@@ -85,6 +85,7 @@ async def health() -> dict:
         "feed_status": runtime_state.feed_status,
         "feed_error": runtime_state.feed_error,
         "trading": trading_control.as_json(),
+        "exit_guard_enabled": settings.exit_guard_enabled,
         "live_execution_enabled": False,
     }
 
@@ -93,6 +94,7 @@ async def health() -> dict:
 async def api_dashboard() -> dict:
     payload = runtime_state.dashboard()
     payload["trading"] = trading_control.as_json()
+    payload["exit_guard_enabled"] = settings.exit_guard_enabled
     return payload
 
 
