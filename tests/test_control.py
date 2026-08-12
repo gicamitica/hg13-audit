@@ -8,12 +8,21 @@ def test_control_defaults_paused_and_toggles():
     control = TradingControl()
     assert control.enabled is False
     assert control.as_json()["status"] == "PAUSED"
+    assert control.generation == 0
+
     control.start()
+    first_generation = control.generation
     assert control.enabled is True
+    assert control.started_utc is not None
     assert control.as_json()["status"] == "RUNNING"
+
     control.stop()
     assert control.enabled is False
+    assert control.generation == first_generation + 1
     assert control.as_json()["status"] == "PAUSED"
+
+    control.start()
+    assert control.generation == first_generation + 2
 
 
 def test_runtime_pause_cancels_pending_entry():
