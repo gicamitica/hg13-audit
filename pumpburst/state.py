@@ -44,8 +44,8 @@ class RuntimeState:
         self.last_feed_event_utc = iso_utc()
 
     def available_cash_usd(self) -> float:
-        open_capital = sum(item.wallet_budget_usd for item in self.open_positions.values())
-        return settings.paper_starting_balance_usd + self.realized_pnl_total - open_capital
+        open_cost = sum(item.wallet_budget_usd for item in self.open_positions.values())
+        return settings.paper_starting_balance_usd + self.realized_pnl_total - open_cost
 
     def upsert_launch(self, launch: LaunchView) -> None:
         self.launches[launch.mint] = launch
@@ -77,12 +77,25 @@ class RuntimeState:
         if self.store is not None:
             self.store.close_position(trade)
 
+    @staticmethod
+    def _marked_value(position: Position) -> float:
+        value = position.metadata.get("mark_net_usd")
+        if isinstance(value, (int, float)):
+            return max(0.0, float(value))
+        # A just-opened position may not have received its first Jupiter mark yet.
+        # Use cost temporarily rather than showing a fictitious instant loss.
+        return position.wallet_budget_usd
+
     def dashboard(self) -> dict:
         now = now_utc()
         launches = sorted(self.launches.values(), key=lambda item: item.launch_utc, reverse=True)[:30]
-        open_capital = sum(item.wallet_budget_usd for item in self.open_positions.values())
+        open_cost = sum(item.wallet_budget_usd for item in self.open_positions.values())
+        open_value = sum(self._marked_value(item) for item in self.open_positions.values())
+        unrealized_pnl = open_value - open_cost
         starting_balance = settings.paper_starting_balance_usd
-        cash_balance = starting_balance + self.realized_pnl_total - open_capital
+        cash_balance = starting_balance + self.realized_pnl_total - open_cost
+        total_pnl = self.realized_pnl_total + unrealized_pnl
+        equity = cash_balance + open_value
 
         return {
             "mode": settings.mode,
@@ -104,9 +117,15 @@ class RuntimeState:
             "financial": {
                 "starting_balance_usd": starting_balance,
                 "cash_balance_usd": cash_balance,
-                "open_capital_usd": open_capital,
+                "open_cost_usd": open_cost,
+                "open_value_usd": open_value,
+                # Backward-compatible field used by the existing dashboard; it
+                # now means current marked value, not historical entry cost.
+                "open_capital_usd": open_value,
+                "unrealized_pnl_usd": unrealized_pnl,
                 "realized_pnl_usd": self.realized_pnl_total,
-                "equity_usd": starting_balance + self.realized_pnl_total,
+                "total_pnl_usd": total_pnl,
+                "equity_usd": equity,
                 "open_positions_count": len(self.open_positions),
                 "closed_trades_count": self.closed_count_total,
                 "wins": self.wins_total,
@@ -122,7 +141,8 @@ class RuntimeState:
             "rejected": [self._launch_json(item, now) for item in self.rejected],
             "open_positions": [self._position_json(item) for item in self.open_positions.values()],
             "closed_trades": [item.as_json() for item in self.closed_trades],
-            "paper_pnl_usd": self.realized_pnl_total,
+            # Top-level P&L is now true mark-to-market P&L.
+            "paper_pnl_usd": total_pnl,
         }
 
     @staticmethod
