@@ -17,7 +17,7 @@ def test_clean_fresh_migration_passes(monkeypatch):
     assert result.passed
 
 
-def test_duplicate_name_is_killed_in_session():
+def test_duplicate_name_is_committed_only_after_mark():
     f = TranscriptFilters()
     first = f.evaluate(
         name="Same Coin",
@@ -25,15 +25,40 @@ def test_duplicate_name_is_killed_in_session():
         creator="dev-a",
         dev_token_count=1,
     )
-    second = f.evaluate(
-        name="  same   coin ",
+    assert first.passed
+    assert f.is_duplicate("same coin") is False
+
+    f.mark_name("Same Coin")
+    assert f.is_duplicate("  same   coin ") is True
+
+
+def test_rejected_dev_does_not_poison_name(monkeypatch):
+    monkeypatch.setattr(settings, "max_dev_tokens", 5)
+    f = TranscriptFilters()
+    rejected = f.evaluate(
+        name="Reusable Name",
         migration_utc=now_utc(),
-        creator="dev-b",
+        creator="serial-dev",
+        dev_token_count=6,
+    )
+    assert not rejected.passed
+    assert f.is_duplicate("Reusable Name") is False
+
+    later = f.evaluate(
+        name="Reusable Name",
+        migration_utc=now_utc(),
+        creator="good-dev",
         dev_token_count=1,
     )
-    assert first.passed
-    assert not second.passed
-    assert "duplicate" in second.reason
+    assert later.passed
+
+
+def test_reset_session_clears_duplicate_memory():
+    f = TranscriptFilters()
+    f.mark_name("Session Coin")
+    assert f.is_duplicate("session coin") is True
+    f.reset_session()
+    assert f.is_duplicate("session coin") is False
 
 
 def test_serial_dev_is_rejected(monkeypatch):
@@ -60,6 +85,7 @@ def test_stale_and_blacklisted_are_rejected(monkeypatch):
     )
     assert not stale.passed
     assert "stale" in stale.reason
+    assert f.is_duplicate("Fresh Looking") is False
 
     f2 = TranscriptFilters()
     bad = f2.evaluate(
@@ -70,3 +96,4 @@ def test_stale_and_blacklisted_are_rejected(monkeypatch):
     )
     assert not bad.passed
     assert "blacklist keyword" in bad.reason
+    assert f2.is_duplicate("Ultra Tesla Coin") is False
