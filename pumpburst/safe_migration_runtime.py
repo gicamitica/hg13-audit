@@ -31,8 +31,6 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
     def resume_entries(self) -> None:
         """Start a fresh trading session without touching PAPER ledger state."""
         self.filters.reset_session()
-        # Preserve duplicate protection for positions already open across STOP/START
-        # when their full token name is available in metadata.
         for position in self.state.open_positions.values():
             token_name = position.metadata.get("token_name")
             if isinstance(token_name, str) and token_name.strip():
@@ -41,13 +39,7 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
         trading_control.start()
 
     async def on_migration(self, event: MigrationEvent) -> None:
-        """Process only unique migrations belonging to the active START session.
-
-        Feed retries never inflate counters. A unique migration delivered while
-        PAUSED, or delivered after START with an on-chain timestamp older than that
-        START, is remembered only for total diagnostics and is never allowed to
-        enter the current NEW/SELECTED/REJECTED session or consume RPC/Jupiter work.
-        """
+        """Process only unique migrations belonging to the active START session."""
         if event.signature in self._seen_signatures or event.mint in self._seen_mints:
             return
 
@@ -100,8 +92,6 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
                     f"{settings.migration_fresh_seconds:.1f}s"
                 )
 
-            # Duplicate-name gating belongs inside the same atomic entry lock as BUY.
-            # Static rejects and failed RugGuard attempts never consume a name.
             if self.filters.is_duplicate(identity.name):
                 raise RuntimeError("duplicate name în sesiunea START")
 
@@ -123,8 +113,6 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
             token_quantity = quote.out_amount / (10**risk.decimals)
             sol_usd = await sol_usd_oracle.price()
 
-            # Final commit fence. No await is allowed between this check and
-            # state.add_position(), so STOP cannot race the actual PAPER commit.
             if (
                 not trading_control.enabled
                 or trading_control.generation != control_generation
@@ -160,7 +148,6 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
                 raise RuntimeError("cash PAPER insuficient")
 
             self.state.add_position(position)
-            # Commit duplicate memory only after the PAPER position exists.
             self.filters.mark_name(identity.name)
             self._last_buy_mono_ms = monotonic_ms()
             view.reason = (
@@ -333,17 +320,47 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
             if self.state.store is not None:
                 self.state.store.save_position(position)
 
+    @staticmethod
+    def _post_buy_monitor_interval(position: Position, now: datetime | None = None) -> float:
+        """Adaptive cadence for post-BUY anti-rug checks only."""
+        now = now or now_utc()
+        age = max(0.0, (now - position.opened_utc).total_seconds())
+        if age < settings.exit_guard_fastest_window_seconds:
+            return settings.exit_guard_fastest_interval_seconds
+        if age < settings.exit_guard_fast_window_seconds:
+            return settings.exit_guard_fast_interval_seconds
+        return settings.monitor_interval_seconds
+
     async def _monitor_positions(self) -> None:
+        """Tick every second, but quote each position only when its age-based cadence is due.
+
+        This removes the old 5-second blind spot immediately after BUY without
+        increasing the normal quote rate for positions older than one minute.
+        """
         try:
             while True:
-                await asyncio.sleep(settings.monitor_interval_seconds)
+                await asyncio.sleep(min(1.0, settings.exit_guard_fastest_interval_seconds))
                 if not self.state.open_positions or not self.jupiter.configured:
+                    continue
+
+                now = now_utc()
+                now_mono = monotonic_ms()
+                due: list[Position] = []
+                for position in list(self.state.open_positions.values()):
+                    interval_ms = int(self._post_buy_monitor_interval(position, now) * 1000)
+                    last_raw = position.metadata.get("exit_guard_last_poll_mono_ms")
+                    last = int(last_raw) if isinstance(last_raw, (int, float)) else None
+                    if last is None or now_mono - last >= interval_ms:
+                        position.metadata["exit_guard_last_poll_mono_ms"] = now_mono
+                        due.append(position)
+
+                if not due:
                     continue
                 try:
                     sol_usd = await sol_usd_oracle.price()
                 except Exception:
                     continue
-                for position in list(self.state.open_positions.values()):
+                for position in due:
                     await self._monitor_one_position(position, sol_usd)
         except asyncio.CancelledError:
             raise
