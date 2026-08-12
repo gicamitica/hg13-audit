@@ -41,9 +41,22 @@ class SafeMigrationRuntime(TranscriptMigrationRuntime):
         trading_control.start()
 
     async def on_migration(self, event: MigrationEvent) -> None:
-        """Count/process each signature or mint once; feed retries do not inflate EVENTS."""
+        """Process only unique migrations belonging to the active START session.
+
+        Feed retries never inflate counters. A unique migration delivered while
+        PAUSED, or delivered after START with an on-chain timestamp older than that
+        START, is remembered only for total diagnostics and is never allowed to
+        enter the current NEW/SELECTED/REJECTED session or consume RPC/Jupiter work.
+        """
         if event.signature in self._seen_signatures or event.mint in self._seen_mints:
             return
+
+        if not trading_control.enabled or not self._event_is_from_current_start(event):
+            self._seen_signatures.add(event.signature)
+            self._seen_mints.add(event.mint)
+            self.state.note_feed_event(session=False)
+            return
+
         await super().on_migration(event)
 
     async def _mint_authorities(self, mint: str) -> tuple[str | None, str | None]:
