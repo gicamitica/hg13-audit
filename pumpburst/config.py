@@ -31,12 +31,27 @@ class Settings(BaseSettings):
     # gives no exact threshold. 60s remains an explicit tunable implementation.
     migration_fresh_seconds: float = Field(default=60.0, gt=0)
 
-    # Pre-buy anti-rug gate added after PAPER observed near-total collapses.
-    # These checks do not introduce automatic exits; SELL remains manual.
+    # Pre-buy anti-rug gate. It verifies sellability/authorities at entry, but a
+    # developer can still dump or remove liquidity afterwards; ExitGuard below
+    # is therefore mandatory for PAPER migration mode.
     prebuy_max_price_impact_pct: float = Field(default=5.0, ge=0, le=100)
     prebuy_min_roundtrip_pct: float = Field(default=80.0, ge=0, le=100)
     require_revoked_mint_authority: bool = True
     require_revoked_freeze_authority: bool = True
+
+    # Post-buy migration ExitGuard. Defaults are intentionally defensive while
+    # the strategy remains PAPER-only and are all tunable from .env.
+    exit_guard_enabled: bool = True
+    exit_guard_hard_stop_pct: float = Field(default=30.0, gt=0, le=100)
+    exit_guard_hard_stop_confirmations: int = Field(default=2, ge=1, le=10)
+    exit_guard_dead_return_pct: float = Field(default=80.0, gt=0, le=100)
+    exit_guard_max_sell_impact_pct: float = Field(default=15.0, gt=0, le=100)
+    exit_guard_trailing_activation_pct: float = Field(default=30.0, ge=0)
+    exit_guard_trailing_drawdown_pct: float = Field(default=20.0, gt=0, le=100)
+    exit_guard_big_winner_activation_pct: float = Field(default=100.0, ge=0)
+    exit_guard_big_winner_drawdown_pct: float = Field(default=15.0, gt=0, le=100)
+    exit_guard_unsellable_writeoff_seconds: float = Field(default=60.0, gt=0)
+    exit_guard_mark_history_limit: int = Field(default=120, ge=10, le=2000)
 
     # Transcript scam filters.
     blacklisted_words: str = "scam,spacex,tesla,apple,google,microsoft,biden,obama,binance,coinbase"
@@ -94,8 +109,7 @@ class Settings(BaseSettings):
     db_path: str = "data/pumpburst-migration.sqlite3"
 
     # Legacy launch-burst settings are retained only so old tests/tools remain
-    # loadable while the old runtime is kept as a fallback; migration mode does
-    # not use its automatic hard-stop/trailing engine.
+    # loadable while the old runtime is kept as a fallback.
     trade_size_usd: float = Field(default=50.0, gt=0)
     protocol_fee_pct: float = Field(default=1.25, ge=0)
     default_buy_slippage_bps: float = Field(default=100.0, ge=0)
