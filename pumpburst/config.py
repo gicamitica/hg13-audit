@@ -56,6 +56,10 @@ class Settings(BaseSettings):
     # Ignore quote noise: a stall timer reset requires this many additional
     # percentage points of return above the last stall-reset peak.
     exit_guard_profit_peak_reset_min_pct: float = Field(default=1.0, ge=0)
+    # Any position continuously below breakeven for this long is closed 100%.
+    # This prevents small/medium losers from remaining open indefinitely while
+    # the faster hard-stop/dead/liquidity rules still take precedence.
+    exit_guard_loss_stall_seconds: float = Field(default=30.0, gt=0)
     exit_guard_unsellable_writeoff_seconds: float = Field(default=60.0, gt=0)
     exit_guard_mark_history_limit: int = Field(default=120, ge=10, le=2000)
 
@@ -76,7 +80,7 @@ class Settings(BaseSettings):
     dev_history_page_size: int = Field(default=100, ge=20, le=1000)
     dev_history_batch_size: int = Field(default=20, ge=1, le=100)
 
-    # Dedicated PumpBurst PumpPortal credentials. Actual values stay only in server .env.
+    # Dedicated PumpPortal credentials. Actual values stay only in server .env.
     pumpportal_api_key: SecretStr | None = None
     pumpportal_wallet_public: str | None = None
     pumpportal_wallet_private: SecretStr | None = None
