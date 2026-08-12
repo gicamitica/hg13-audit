@@ -71,6 +71,7 @@ def test_big_winner_trailing_protects_peak():
 
 def test_profit_stall_exits_after_30_seconds_without_new_peak(monkeypatch):
     monkeypatch.setattr(settings, "exit_guard_profit_stall_seconds", 30.0)
+    monkeypatch.setattr(settings, "exit_guard_profit_peak_reset_min_pct", 1.0)
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
@@ -98,8 +99,9 @@ def test_profit_stall_exits_after_30_seconds_without_new_peak(monkeypatch):
     assert p.metadata["exit_guard_profit_stall_seconds"] == 30.0
 
 
-def test_new_profit_peak_resets_stall_timer(monkeypatch):
+def test_meaningful_profit_peak_resets_stall_timer(monkeypatch):
     monkeypatch.setattr(settings, "exit_guard_profit_stall_seconds", 30.0)
+    monkeypatch.setattr(settings, "exit_guard_profit_peak_reset_min_pct", 1.0)
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
@@ -130,8 +132,36 @@ def test_new_profit_peak_resets_stall_timer(monkeypatch):
     assert "PROFIT STALL" in stalled.reason
 
 
+def test_micro_peak_does_not_reset_stall_timer(monkeypatch):
+    monkeypatch.setattr(settings, "exit_guard_profit_stall_seconds", 30.0)
+    monkeypatch.setattr(settings, "exit_guard_profit_peak_reset_min_pct", 1.0)
+    p = position()
+    guard = MigrationExitGuard()
+    t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
+
+    guard.evaluate(position=p, return_pct=20.0, sell_impact_pct=1.0, now=t0)
+    micro_peak = guard.evaluate(
+        position=p,
+        return_pct=20.2,
+        sell_impact_pct=1.0,
+        now=t0 + timedelta(seconds=20),
+    )
+    stalled = guard.evaluate(
+        position=p,
+        return_pct=20.2,
+        sell_impact_pct=1.0,
+        now=t0 + timedelta(seconds=30),
+    )
+
+    assert micro_peak.reason is None
+    assert p.metadata["exit_guard_peak_return_pct"] == 20.2
+    assert stalled.reason is not None
+    assert "PROFIT STALL" in stalled.reason
+
+
 def test_profit_stall_disarms_when_position_leaves_profit(monkeypatch):
     monkeypatch.setattr(settings, "exit_guard_profit_stall_seconds", 30.0)
+    monkeypatch.setattr(settings, "exit_guard_profit_peak_reset_min_pct", 1.0)
     p = position()
     guard = MigrationExitGuard()
     t0 = datetime(2026, 8, 12, 4, 0, 0, tzinfo=timezone.utc)
