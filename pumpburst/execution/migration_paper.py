@@ -62,6 +62,14 @@ class MigrationPaperExecutor:
             },
         )
 
+    @staticmethod
+    def _hold_ms(position: Position, closed_utc) -> int:
+        opened_mono = position.metadata.get("opened_monotonic_ms")
+        current_mono = monotonic_ms()
+        if isinstance(opened_mono, (int, float)) and 0 <= opened_mono <= current_mono:
+            return int(current_mono - opened_mono)
+        return max(0, int((closed_utc - position.opened_utc).total_seconds() * 1000))
+
     def close_quoted(
         self,
         *,
@@ -88,12 +96,6 @@ class MigrationPaperExecutor:
         pnl = net_exit_usd - position.wallet_budget_usd
         return_pct = pnl / position.wallet_budget_usd * 100
         closed_utc = now_utc()
-        opened_mono = position.metadata.get("opened_monotonic_ms")
-        current_mono = monotonic_ms()
-        if isinstance(opened_mono, (int, float)) and 0 <= opened_mono <= current_mono:
-            hold_ms = int(current_mono - opened_mono)
-        else:
-            hold_ms = max(0, int((closed_utc - position.opened_utc).total_seconds() * 1000))
         exit_fill_price = gross_exit_usd / position.quantity
         return ClosedTrade(
             position_id=position.position_id,
@@ -117,7 +119,7 @@ class MigrationPaperExecutor:
             return_pct=return_pct,
             exit_slippage_bps=actual_price_impact_bps,
             exit_reason=reason,
-            hold_ms=hold_ms,
+            hold_ms=self._hold_ms(position, closed_utc),
             audit={
                 "entry": {
                     "reference_price_usd": position.entry_reference_price,
@@ -129,6 +131,57 @@ class MigrationPaperExecutor:
                     "quoted_sol_out": quoted_sol_out,
                     "sol_usd": sol_usd,
                     "quote_price_impact_bps": actual_price_impact_bps,
+                    **(metadata or {}),
+                },
+            },
+        )
+
+    def write_off(
+        self,
+        *,
+        position: Position,
+        reason: str,
+        metadata: dict | None = None,
+    ) -> ClosedTrade:
+        """Close a PAPER position at zero when no executable exit exists.
+
+        This is deliberately PAPER accounting only.  It is used by ExitGuard to
+        prevent a dead/unsellable token from occupying an open-position slot
+        forever.  A provider outage alone must never call this method.
+        """
+        closed_utc = now_utc()
+        return ClosedTrade(
+            position_id=position.position_id,
+            mint=position.mint,
+            symbol=position.symbol,
+            opened_utc=position.opened_utc,
+            closed_utc=closed_utc,
+            opened_local=position.opened_local,
+            closed_local=to_local(closed_utc),
+            quantity=position.quantity,
+            entry_fill_price=position.entry_fill_price,
+            exit_reference_price=0.0,
+            exit_fill_price=0.0,
+            gross_exit_usd=0.0,
+            exit_protocol_fee_usd=0.0,
+            exit_network_fee_usd=0.0,
+            exit_priority_fee_usd=0.0,
+            net_exit_usd=0.0,
+            total_entry_cost_usd=position.wallet_budget_usd,
+            pnl_usd=-position.wallet_budget_usd,
+            return_pct=-100.0,
+            exit_slippage_bps=0.0,
+            exit_reason=reason,
+            hold_ms=self._hold_ms(position, closed_utc),
+            audit={
+                "entry": {
+                    "reference_price_usd": position.entry_reference_price,
+                    "fill_price_usd": position.entry_fill_price,
+                    "quote_price_impact_bps": position.entry_slippage_bps,
+                    **position.metadata,
+                },
+                "exit": {
+                    "write_off": True,
                     **(metadata or {}),
                 },
             },
