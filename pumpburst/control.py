@@ -7,21 +7,28 @@ from .timeutil import iso_utc
 
 @dataclass(slots=True)
 class TradingControl:
-    """Manual entry gate.
+    """Manual entry gate with a monotonic generation.
 
-    The process/feed may stay online while entries are paused. Exits are never
-    blocked by this control so an already-open PAPER position remains protected.
+    Feeds and exits remain online while entries are paused.  Every START/STOP
+    increments ``generation`` so a candidate that began under an older control
+    state can never open after a STOP, including a fast STOP -> START sequence.
     A fresh process always starts PAUSED by design.
     """
 
     enabled: bool = False
     changed_utc: str | None = None
+    started_utc: str | None = None
+    generation: int = 0
 
     def start(self) -> None:
+        now = iso_utc()
+        self.generation += 1
         self.enabled = True
-        self.changed_utc = iso_utc()
+        self.changed_utc = now
+        self.started_utc = now
 
     def stop(self) -> None:
+        self.generation += 1
         self.enabled = False
         self.changed_utc = iso_utc()
 
@@ -30,6 +37,8 @@ class TradingControl:
             "enabled": self.enabled,
             "status": "RUNNING" if self.enabled else "PAUSED",
             "changed_utc": self.changed_utc,
+            "started_utc": self.started_utc,
+            "generation": self.generation,
         }
 
 
