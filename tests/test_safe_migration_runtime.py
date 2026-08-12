@@ -81,3 +81,36 @@ def test_duplicate_feed_retry_does_not_increment_session_counter():
 
     assert state.feed_events == 0
     assert state.feed_events_total == 0
+
+
+def test_late_pre_start_delivery_is_total_only_and_not_in_session():
+    state = RuntimeState()
+    runtime = SafeMigrationRuntime(state)
+    before = now_utc() - timedelta(seconds=1)
+    trading_control.start()
+    late = event_at(before, mint="late-mint", signature="late-sig")
+
+    asyncio.run(runtime.on_migration(late))
+
+    assert state.feed_events == 0
+    assert state.feed_events_total == 1
+    assert state.launches == {}
+    assert list(state.selected) == []
+    assert list(state.rejected) == []
+    assert late.signature in runtime._seen_signatures
+    assert late.mint in runtime._seen_mints
+
+
+def test_paused_delivery_is_total_only_and_cannot_be_retroactive():
+    state = RuntimeState()
+    runtime = SafeMigrationRuntime(state)
+    trading_control.stop()
+    paused = event_at(now_utc(), mint="paused-mint", signature="paused-sig")
+
+    asyncio.run(runtime.on_migration(paused))
+
+    assert state.feed_events == 0
+    assert state.feed_events_total == 1
+    assert state.launches == {}
+    assert paused.signature in runtime._seen_signatures
+    assert paused.mint in runtime._seen_mints
