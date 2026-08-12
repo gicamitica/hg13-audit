@@ -4,7 +4,7 @@ import asyncio
 
 import uvicorn
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .config import settings
 from .control import trading_control
@@ -15,6 +15,7 @@ from .runtime import PumpBurstRuntime
 from .safe_migration_runtime import SafeMigrationRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
+from .token_icons import token_icon_resolver
 
 app = FastAPI(title="PumpBurst", version="0.3.0")
 pump_runtime = (
@@ -24,6 +25,20 @@ pump_runtime = (
 )
 store: SQLiteStore | None = None
 entry_guard_task: asyncio.Task | None = None
+
+
+def _add_icon_urls(payload: dict) -> None:
+    """Attach same-origin display URLs without touching trading state."""
+    for key in ("new", "selected", "rejected", "open_positions", "closed_trades"):
+        rows = payload.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            mint = str(row.get("mint") or "").strip()
+            if mint:
+                row["icon_url"] = f"/api/token-icon/{mint}"
 
 
 @app.on_event("startup")
@@ -64,6 +79,7 @@ async def shutdown() -> None:
         entry_guard_task = None
     if settings.mode == "PAPER" and not settings.demo and settings.market_feed_enabled:
         await pump_runtime.stop()
+    await token_icon_resolver.close()
     if store is not None:
         store.close()
 
@@ -93,9 +109,22 @@ async def health() -> dict:
 @app.get("/api/dashboard")
 async def api_dashboard() -> dict:
     payload = runtime_state.dashboard()
+    _add_icon_urls(payload)
     payload["trading"] = trading_control.as_json()
     payload["exit_guard_enabled"] = settings.exit_guard_enabled
     return payload
+
+
+@app.get("/api/token-icon/{mint}")
+async def token_icon(mint: str):
+    """Resolve a token logo for display only; failures fall back in the UI."""
+    try:
+        icon_url = await token_icon_resolver.resolve(mint)
+    except Exception:
+        icon_url = None
+    if not icon_url:
+        raise HTTPException(status_code=404, detail="token icon unavailable")
+    return RedirectResponse(url=icon_url, status_code=307)
 
 
 @app.post("/api/control/start")
