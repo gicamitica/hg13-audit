@@ -22,7 +22,11 @@ class RuntimeState:
         self.wins_total = 0
         self.feed_status = "idle"
         self.feed_error: str | None = None
+        # feed_events is intentionally the current START-session unique-event count.
+        # feed_events_total survives START/STOP inside the same process for diagnostics.
         self.feed_events = 0
+        self.feed_events_total = 0
+        self.feed_session_started_utc: str | None = None
         self.last_feed_event_utc: str | None = None
 
     def attach_store(self, store: SQLiteStore) -> None:
@@ -39,8 +43,17 @@ class RuntimeState:
         self.feed_status = status
         self.feed_error = error
 
+    def reset_trading_session(self) -> None:
+        """Start a clean dashboard/feed session without touching PAPER ledger state."""
+        self.feed_events = 0
+        self.feed_session_started_utc = iso_utc()
+        self.launches.clear()
+        self.selected.clear()
+        self.rejected.clear()
+
     def note_feed_event(self) -> None:
         self.feed_events += 1
+        self.feed_events_total += 1
         self.last_feed_event_utc = iso_utc()
 
     def available_cash_usd(self) -> float:
@@ -111,7 +124,12 @@ class RuntimeState:
             "feed": {
                 "status": self.feed_status,
                 "error": self.feed_error,
+                # Backward-compatible `events` now has an unambiguous meaning:
+                # unique migrations observed since the current START.
                 "events": self.feed_events,
+                "events_since_start": self.feed_events,
+                "events_total": self.feed_events_total,
+                "session_started_utc": self.feed_session_started_utc,
                 "last_event_utc": self.last_feed_event_utc,
             },
             "financial": {
