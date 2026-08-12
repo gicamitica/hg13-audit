@@ -21,7 +21,7 @@ class MigrationExitGuard:
     This is intentionally quote/mark based and contains no AI. It complements
     the pre-buy RugGuard: RugGuard proves the token is sellable at entry;
     ExitGuard reacts when price/liquidity collapses after entry and also locks
-    profit when a winning position stops making new executable-quote highs.
+    profit when a winning position stops making meaningful executable-quote highs.
     """
 
     def evaluate(
@@ -35,23 +35,34 @@ class MigrationExitGuard:
         meta = position.metadata
         now = now or now_utc()
 
+        # Absolute peak remains exact for trailing protection.
         previous_peak_raw = meta.get("exit_guard_peak_return_pct")
         has_previous_peak = isinstance(previous_peak_raw, (int, float))
         previous_peak = float(previous_peak_raw) if has_previous_peak else return_pct
-        is_new_peak = (not has_previous_peak) or return_pct > previous_peak
         peak_return_pct = max(previous_peak, return_pct)
         meta["exit_guard_peak_return_pct"] = peak_return_pct
 
-        # PROFIT STALL: while the executable mark remains above breakeven, the
-        # timer measures time since the last new return peak. Any new peak resets
-        # it. If the position leaves profit, the stall timer is disarmed/reset.
+        # PROFIT STALL uses a separate reset peak. Tiny quote noise must not keep
+        # a winner alive forever: the timer resets only after a meaningful gain
+        # over the last reset peak (default +1.0 percentage point of return).
         profit_stall_seconds = 0.0
         if return_pct > 0:
             last_profit_peak_raw = meta.get("exit_guard_last_profit_peak_utc")
-            if is_new_peak or not last_profit_peak_raw:
+            reset_peak_raw = meta.get("exit_guard_profit_reset_peak_pct")
+            has_reset_peak = isinstance(reset_peak_raw, (int, float))
+            reset_peak = float(reset_peak_raw) if has_reset_peak else return_pct
+            meaningful_new_peak = (
+                not has_reset_peak
+                or return_pct
+                >= reset_peak + settings.exit_guard_profit_peak_reset_min_pct
+            )
+
+            if meaningful_new_peak or not last_profit_peak_raw:
                 meta["exit_guard_last_profit_peak_utc"] = now.isoformat(
                     timespec="milliseconds"
                 )
+                meta["exit_guard_profit_reset_peak_pct"] = return_pct
+                profit_stall_seconds = 0.0
             else:
                 try:
                     last_profit_peak = datetime.fromisoformat(
@@ -64,7 +75,9 @@ class MigrationExitGuard:
                     meta["exit_guard_last_profit_peak_utc"] = now.isoformat(
                         timespec="milliseconds"
                     )
+                    meta["exit_guard_profit_reset_peak_pct"] = return_pct
                     profit_stall_seconds = 0.0
+
             meta["exit_guard_profit_stall_seconds"] = profit_stall_seconds
             meta["exit_guard_status"] = (
                 f"PROFIT STALL {profit_stall_seconds:.0f}/"
@@ -72,6 +85,7 @@ class MigrationExitGuard:
             )
         else:
             meta.pop("exit_guard_last_profit_peak_utc", None)
+            meta.pop("exit_guard_profit_reset_peak_pct", None)
             meta["exit_guard_profit_stall_seconds"] = 0.0
             meta["exit_guard_status"] = "ARMED"
 
