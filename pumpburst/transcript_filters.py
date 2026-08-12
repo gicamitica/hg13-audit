@@ -14,7 +14,12 @@ class FilterResult:
 
 
 class TranscriptFilters:
-    """Session filters described in the supplied migration-sniper transcript."""
+    """Static migration filters plus per-START duplicate-name memory.
+
+    Static rejects must never consume a name. Duplicate memory is committed only
+    after a PAPER position is actually opened, so stale/RPC/dev/RugGuard failures
+    cannot poison later candidates with the same name.
+    """
 
     def __init__(self) -> None:
         self.seen_names: set[str] = set()
@@ -22,6 +27,22 @@ class TranscriptFilters:
     @staticmethod
     def normalize_name(name: str) -> str:
         return " ".join((name or "").strip().casefold().split())
+
+    def reset_session(self) -> None:
+        self.seen_names.clear()
+
+    def is_duplicate(self, name: str) -> bool:
+        if not settings.skip_duplicate_names:
+            return False
+        normalized = self.normalize_name(name)
+        return bool(normalized) and normalized in self.seen_names
+
+    def mark_name(self, name: str) -> None:
+        if not settings.skip_duplicate_names:
+            return
+        normalized = self.normalize_name(name)
+        if normalized:
+            self.seen_names.add(normalized)
 
     def evaluate(
         self,
@@ -48,13 +69,6 @@ class TranscriptFilters:
         if settings.ascii_names_only and not (name or "").isascii():
             return FilterResult(False, "nume non-ASCII")
 
-        # Remember the first appearance in the session exactly as the transcript
-        # describes; subsequent launches/migrations with the same name are skipped.
-        if settings.skip_duplicate_names:
-            if normalized in self.seen_names:
-                return FilterResult(False, "duplicate name în sesiune")
-            self.seen_names.add(normalized)
-
         age_seconds = max(0.0, (now - migration_utc).total_seconds())
         if age_seconds > settings.migration_fresh_seconds:
             return FilterResult(
@@ -74,5 +88,8 @@ class TranscriptFilters:
                 f"dev a lansat {dev_token_count} tokenuri > max {settings.max_dev_tokens}",
             )
 
+        # Duplicate-name protection is deliberately not mutated here. The runtime
+        # performs the duplicate check atomically immediately before BUY and marks
+        # the name only after the PAPER position is committed successfully.
         dev_text = "?" if dev_token_count is None else str(dev_token_count)
         return FilterResult(True, f"PASS filters | dev tokens={dev_text} | fresh={age_seconds:.1f}s")
