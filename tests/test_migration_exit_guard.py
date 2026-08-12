@@ -309,7 +309,7 @@ def test_early_liquidity_cliff_exits_above_five_percent_sell_impact(monkeypatch)
     assert "EARLY LIQUIDITY" in decision.reason
 
 
-def test_early_rules_do_not_change_normal_behavior_after_first_minute(monkeypatch):
+def test_early_rules_stop_after_first_minute_but_normal_guard_remains(monkeypatch):
     monkeypatch.setattr(settings, "exit_guard_fast_window_seconds", 60.0)
     monkeypatch.setattr(settings, "exit_guard_early_max_sell_impact_pct", 5.0)
     monkeypatch.setattr(settings, "exit_guard_early_trailing_activation_pct", 8.0)
@@ -326,7 +326,9 @@ def test_early_rules_do_not_change_normal_behavior_after_first_minute(monkeypatc
         position=p, return_pct=4.0, sell_impact_pct=6.0, now=t0 + timedelta(seconds=61)
     )
 
-    assert after_window.reason is None
+    assert after_window.reason is not None
+    assert "PROFIT STALL" in after_window.reason
+    assert "EARLY" not in after_window.reason
 
 
 def test_post_buy_monitor_cadence_is_one_two_then_normal(monkeypatch):
