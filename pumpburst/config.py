@@ -50,6 +50,17 @@ class Settings(BaseSettings):
     exit_guard_trailing_drawdown_pct: float = Field(default=20.0, gt=0, le=100)
     exit_guard_big_winner_activation_pct: float = Field(default=100.0, ge=0)
     exit_guard_big_winner_drawdown_pct: float = Field(default=15.0, gt=0, le=100)
+    # Anti-rug monitoring is faster only after a BUY; entry timing is unchanged.
+    # 0-30s: 1s marks, 30-60s: 2s marks, then the normal monitor interval.
+    exit_guard_fast_window_seconds: float = Field(default=60.0, gt=0)
+    exit_guard_fastest_window_seconds: float = Field(default=30.0, gt=0)
+    exit_guard_fastest_interval_seconds: float = Field(default=1.0, gt=0)
+    exit_guard_fast_interval_seconds: float = Field(default=2.0, gt=0)
+    # During the first minute, protect a modest early winner and treat a sudden
+    # loss of sellability as a liquidity cliff. These are post-BUY rules only.
+    exit_guard_early_trailing_activation_pct: float = Field(default=8.0, ge=0)
+    exit_guard_early_trailing_drawdown_pp: float = Field(default=5.0, gt=0, le=100)
+    exit_guard_early_max_sell_impact_pct: float = Field(default=5.0, gt=0, le=100)
     # Any winning position that stops making a meaningful executable-quote peak
     # for this long is closed 100% to avoid holding a stalled winner into a rugpull.
     exit_guard_profit_stall_seconds: float = Field(default=30.0, gt=0)
