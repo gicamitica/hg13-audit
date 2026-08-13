@@ -39,6 +39,14 @@ class Settings(BaseSettings):
     require_revoked_mint_authority: bool = True
     require_revoked_freeze_authority: bool = True
 
+    # Holder concentration gate. Uses standard Solana RPC only and fails closed.
+    # Pool/vault authorities are excluded before wallet concentration is scored.
+    holder_guard_enabled: bool = True
+    holder_guard_largest_accounts_limit: int = Field(default=20, ge=10, le=20)
+    holder_guard_max_single_wallet_pct: float = Field(default=8.0, gt=0, le=100)
+    holder_guard_max_top5_wallets_pct: float = Field(default=20.0, gt=0, le=100)
+    holder_guard_max_top10_wallets_pct: float = Field(default=30.0, gt=0, le=100)
+
     # Post-buy migration ExitGuard. Defaults are intentionally defensive while
     # the strategy remains PAPER-only and are all tunable from .env.
     exit_guard_enabled: bool = True
