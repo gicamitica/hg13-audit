@@ -11,15 +11,15 @@ from .control import trading_control
 from .dashboard import DASHBOARD_HTML
 from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
+from .hardened_migration_runtime import HardenedMigrationRuntime
 from .runtime import PumpBurstRuntime
-from .safe_migration_runtime import SafeMigrationRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
 from .token_icons import token_icon_resolver
 
 app = FastAPI(title="PumpBurst", version="0.3.0")
 pump_runtime = (
-    SafeMigrationRuntime(runtime_state)
+    HardenedMigrationRuntime(runtime_state)
     if settings.strategy == "TRANSCRIPT_MIGRATION"
     else PumpBurstRuntime(runtime_state)
 )
@@ -101,6 +101,7 @@ async def health() -> dict:
         "feed_status": runtime_state.feed_status,
         "feed_error": runtime_state.feed_error,
         "trading": trading_control.as_json(),
+        "holder_guard_enabled": settings.holder_guard_enabled,
         "exit_guard_enabled": settings.exit_guard_enabled,
         "live_execution_enabled": False,
     }
@@ -111,6 +112,7 @@ async def api_dashboard() -> dict:
     payload = runtime_state.dashboard()
     _add_icon_urls(payload)
     payload["trading"] = trading_control.as_json()
+    payload["holder_guard_enabled"] = settings.holder_guard_enabled
     payload["exit_guard_enabled"] = settings.exit_guard_enabled
     return payload
 
