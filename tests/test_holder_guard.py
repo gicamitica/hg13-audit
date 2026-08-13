@@ -62,9 +62,9 @@ def test_holder_guard_excludes_structural_vault_and_passes_distributed_wallets(m
     result = asyncio.run(HolderConcentrationGuard(FakeRpc(rows, owners)).check("mint"))
 
     assert result.structural_supply_pct == pytest.approx(60.0)
-    assert result.single_wallet_pct == pytest.approx(2.5)
-    assert result.top5_wallets_pct == pytest.approx(12.5)
-    assert result.top10_wallets_pct == pytest.approx(25.0)
+    assert result.single_wallet_pct == pytest.approx(1.0)
+    assert result.top5_wallets_pct == pytest.approx(5.0)
+    assert result.top10_wallets_pct == pytest.approx(10.0)
 
 
 def test_holder_guard_rejects_single_wallet_above_limit(monkeypatch):
@@ -72,13 +72,13 @@ def test_holder_guard_rejects_single_wallet_above_limit(monkeypatch):
     monkeypatch.setattr(settings, "holder_guard_max_top5_wallets_pct", 20.0)
     monkeypatch.setattr(settings, "holder_guard_max_top10_wallets_pct", 30.0)
 
-    rows = [token_row("vault", 600_000), token_row("whale", 40_000)]
+    rows = [token_row("vault", 600_000), token_row("whale", 90_000)]
     owners = {
         "vault": structural_owner(),
         "whale": str(Keypair().pubkey()),
     }
 
-    with pytest.raises(RuntimeError, match="single wallet 10.00% > 8.00%"):
+    with pytest.raises(RuntimeError, match="single wallet 9.00% > 8.00%"):
         asyncio.run(HolderConcentrationGuard(FakeRpc(rows, owners)).check("mint"))
 
 
