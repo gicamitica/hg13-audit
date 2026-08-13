@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 
 from solders.pubkey import Pubkey
@@ -54,6 +55,30 @@ class HolderConcentrationGuard:
             raise RuntimeError("HOLDER GUARD: owner token account indisponibil")
         return str(owner)
 
+    async def _largest_accounts(self, mint: str) -> object:
+        """Retry only the brief post-migration RPC propagation race.
+
+        A freshly migrated mint can be visible to one RPC method a fraction of a
+        second before getTokenLargestAccounts indexes it. Keep the guard
+        fail-closed, but allow two bounded retries (0.25s + 0.50s). Other RPC
+        errors are never retried here.
+        """
+        delays = (0.0, 0.25, 0.50)
+        last_error: RuntimeError | None = None
+        for attempt, delay in enumerate(delays):
+            if delay:
+                await asyncio.sleep(delay)
+            try:
+                return await self.rpc.rpc(
+                    "getTokenLargestAccounts", [mint, {"commitment": "confirmed"}]
+                )
+            except RuntimeError as exc:
+                last_error = exc
+                if "could not find mint" not in str(exc).casefold() or attempt == len(delays) - 1:
+                    raise
+        assert last_error is not None
+        raise last_error
+
     async def check(self, mint: str) -> HolderConcentration:
         supply_result = await self.rpc.rpc(
             "getTokenSupply", [mint, {"commitment": "confirmed"}]
@@ -67,9 +92,7 @@ class HolderConcentrationGuard:
         if total_supply <= 0:
             raise RuntimeError("HOLDER GUARD: supply zero")
 
-        largest_result = await self.rpc.rpc(
-            "getTokenLargestAccounts", [mint, {"commitment": "confirmed"}]
-        )
+        largest_result = await self._largest_accounts(mint)
         if not isinstance(largest_result, dict):
             raise RuntimeError("HOLDER GUARD: getTokenLargestAccounts invalid")
         rows = largest_result.get("value")
