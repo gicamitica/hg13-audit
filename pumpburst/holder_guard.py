@@ -22,9 +22,10 @@ class HolderConcentrationGuard:
 
     getTokenLargestAccounts returns token accounts, not wallet owners. We resolve
     those token accounts with getMultipleAccounts, aggregate balances by owner,
-    and exclude off-curve owners (program-derived pool/vault authorities) before
-    evaluating concentration. The known structural amount is also removed from
-    the denominator so a large LP vault cannot hide a concentrated wallet.
+    and exclude off-curve owners (program-derived pool/vault authorities) from
+    wallet concentration. Holder percentages are measured against total token
+    supply so large structural pool/vault balances do not artificially inflate
+    wallet concentration after migration.
     """
 
     def __init__(self, rpc: SolanaRpcClient) -> None:
@@ -111,14 +112,11 @@ class HolderConcentrationGuard:
                 continue
             balances_by_wallet[owner] = balances_by_wallet.get(owner, 0) + amount
 
-        circulating = total_supply - structural_raw
-        if circulating <= 0:
-            raise RuntimeError("HOLDER GUARD: supply non-structural invalid")
         if not balances_by_wallet:
             raise RuntimeError("HOLDER GUARD: niciun holder wallet verificabil")
 
         ranked = sorted(balances_by_wallet.values(), reverse=True)
-        pct = lambda raw: raw / circulating * 100.0
+        pct = lambda raw: raw / total_supply * 100.0
         single_pct = pct(ranked[0])
         top5_pct = pct(sum(ranked[:5]))
         top10_pct = pct(sum(ranked[:10]))
