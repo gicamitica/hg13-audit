@@ -1,3 +1,5 @@
+import asyncio
+
 import pytest
 from solders.keypair import Keypair
 from solders.pubkey import Pubkey
@@ -45,8 +47,7 @@ def structural_owner() -> str:
     return str(pda)
 
 
-@pytest.mark.asyncio
-async def test_holder_guard_excludes_structural_vault_and_passes_distributed_wallets(monkeypatch):
+def test_holder_guard_excludes_structural_vault_and_passes_distributed_wallets(monkeypatch):
     monkeypatch.setattr(settings, "holder_guard_max_single_wallet_pct", 8.0)
     monkeypatch.setattr(settings, "holder_guard_max_top5_wallets_pct", 20.0)
     monkeypatch.setattr(settings, "holder_guard_max_top10_wallets_pct", 30.0)
@@ -58,7 +59,7 @@ async def test_holder_guard_excludes_structural_vault_and_passes_distributed_wal
         rows.append(token_row(account, 10_000))
         owners[account] = str(Keypair().pubkey())
 
-    result = await HolderConcentrationGuard(FakeRpc(rows, owners)).check("mint")
+    result = asyncio.run(HolderConcentrationGuard(FakeRpc(rows, owners)).check("mint"))
 
     assert result.structural_supply_pct == pytest.approx(60.0)
     assert result.single_wallet_pct == pytest.approx(2.5)
@@ -66,8 +67,7 @@ async def test_holder_guard_excludes_structural_vault_and_passes_distributed_wal
     assert result.top10_wallets_pct == pytest.approx(25.0)
 
 
-@pytest.mark.asyncio
-async def test_holder_guard_rejects_single_wallet_above_limit(monkeypatch):
+def test_holder_guard_rejects_single_wallet_above_limit(monkeypatch):
     monkeypatch.setattr(settings, "holder_guard_max_single_wallet_pct", 8.0)
     monkeypatch.setattr(settings, "holder_guard_max_top5_wallets_pct", 20.0)
     monkeypatch.setattr(settings, "holder_guard_max_top10_wallets_pct", 30.0)
@@ -79,11 +79,10 @@ async def test_holder_guard_rejects_single_wallet_above_limit(monkeypatch):
     }
 
     with pytest.raises(RuntimeError, match="single wallet 10.00% > 8.00%"):
-        await HolderConcentrationGuard(FakeRpc(rows, owners)).check("mint")
+        asyncio.run(HolderConcentrationGuard(FakeRpc(rows, owners)).check("mint"))
 
 
-@pytest.mark.asyncio
-async def test_holder_guard_fails_closed_when_owner_resolution_is_incomplete():
+def test_holder_guard_fails_closed_when_owner_resolution_is_incomplete():
     rows = [token_row("holder", 10_000)]
 
     class BrokenRpc(FakeRpc):
@@ -93,6 +92,8 @@ async def test_holder_guard_fails_closed_when_owner_resolution_is_incomplete():
             return await super().rpc(method, params)
 
     with pytest.raises(RuntimeError, match="owner resolution incompletă"):
-        await HolderConcentrationGuard(
-            BrokenRpc(rows, {"holder": str(Keypair().pubkey())})
-        ).check("mint")
+        asyncio.run(
+            HolderConcentrationGuard(
+                BrokenRpc(rows, {"holder": str(Keypair().pubkey())})
+            ).check("mint")
+        )
