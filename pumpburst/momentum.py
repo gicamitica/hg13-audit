@@ -32,13 +32,13 @@ class MomentumResult:
 
 
 class BurstEngine:
-    """Launch momentum detector with confirmation and flow-quality gates."""
+    """Launch momentum detector for the first few seconds of a Pump launch."""
 
     def __init__(
         self,
         *,
-        min_age_ms: int = 3_000,
-        max_age_ms: int = 15_000,
+        min_age_ms: int = 1_000,
+        max_age_ms: int = 4_000,
         min_samples: int = 4,
         min_price_change_pct: float = 3.0,
         min_trades_per_sec: float = 1.5,
@@ -111,6 +111,17 @@ class BurstEngine:
             price_acceleration_pct_s2=acceleration,
         )
 
+        # Sniper deadline is absolute: a token can never become a new BUY after
+        # the first four seconds, even if a strong move starts later.
+        if last.elapsed_ms > self.max_age_ms:
+            self._qualifying_streak = 0
+            return MomentumResult(
+                Decision.REJECT,
+                MomentumState.EXHAUSTING if velocity >= 0 else MomentumState.REVERSAL,
+                f"sniper window expired: {last.elapsed_ms/1000:.1f}s > {self.max_age_ms/1000:.1f}s",
+                **metrics,
+            )
+
         if last.elapsed_ms < self.min_age_ms or len(self.samples) < self.min_samples:
             self._qualifying_streak = 0
             return MomentumResult(
@@ -149,19 +160,11 @@ class BurstEngine:
             return MomentumResult(
                 Decision.SELECT,
                 MomentumState.CONTINUE,
-                f"burst confirmat {self._qualifying_streak}/{self.confirmations_required}: {burst_text}",
+                f"burst confirmed {self._qualifying_streak}/{self.confirmations_required}: {burst_text}",
                 **metrics,
             )
 
         self._qualifying_streak = 0
-        if last.elapsed_ms >= self.max_age_ms:
-            return MomentumResult(
-                Decision.REJECT,
-                MomentumState.EXHAUSTING if velocity >= 0 else MomentumState.REVERSAL,
-                "; ".join(failures[:3]),
-                **metrics,
-            )
-
         return MomentumResult(
             Decision.WATCH,
             MomentumState.BUILDING if acceleration >= 0 else MomentumState.EXHAUSTING,
