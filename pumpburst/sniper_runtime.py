@@ -1,13 +1,20 @@
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import json
 import logging
 
 from .config import settings
 from .control import trading_control
 from .models import Decision, MomentumState, Position
-from .pumpfun import PumpLogsListener
+from .momentum import BurstEngine, MarketSample, MomentumResult
+from .pumpfun import (
+    PumpCreateEvent,
+    PumpLogsListener,
+    PumpTradeEvent,
+    decode_program_data_logs,
+)
 from .runtime import PendingExit, PumpBurstRuntime, TokenContext
 from .timeutil import monotonic_ms, now_utc
 
@@ -17,13 +24,30 @@ logger = logging.getLogger(__name__)
 class SniperPumpLogsListener(PumpLogsListener):
     """Low-latency Pump listener used only by the PAPER launch sniper.
 
-    Migration mode keeps the base listener's confirmed commitment. The launch
-    sniper consumes processed logs so it can react to first-seconds Pump trades
-    without waiting for confirmation. The HTTP transaction fallback in the base
-    listener remains confirmed; normal Pump program-data events do not need it.
+    The global Pump program subscription now carries the first trades for mints
+    we just saw being created. We no longer wait for the per-mint subscription
+    acknowledgement before observing those first trades. A signature cache
+    prevents the same trade being counted twice once the per-mint subscription
+    also becomes active.
     """
 
     COMMITMENT = "processed"
+    SIGNATURE_CACHE_SIZE = 8192
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._seen_signatures: set[str] = set()
+        self._seen_signature_order: deque[str] = deque()
+
+    def _claim_signature(self, signature: str) -> bool:
+        if signature in self._seen_signatures:
+            return False
+        self._seen_signatures.add(signature)
+        self._seen_signature_order.append(signature)
+        while len(self._seen_signature_order) > self.SIGNATURE_CACHE_SIZE:
+            old = self._seen_signature_order.popleft()
+            self._seen_signatures.discard(old)
+        return True
 
     async def _send_subscribe(self, ws, pubkey: str, mint: str | None) -> None:
         request_id = self._new_id()
@@ -39,17 +63,65 @@ class SniperPumpLogsListener(PumpLogsListener):
             )
         )
 
+    async def _dispatch_notification(self, subscription_id: int, value: dict) -> None:
+        if value.get("err") is not None:
+            return
+        signature = str(value.get("signature") or "")
+        logs = value.get("logs") or []
+        if not signature or not self._claim_signature(signature):
+            return
+
+        mint_scope = self._subscription_mints.get(subscription_id)
+        if mint_scope is not None:
+            # Once a mint-specific subscription is active, keep the battle-tested
+            # base decoding/fallback path. Signature de-duplication above makes it
+            # harmless if the global subscription already delivered this tx.
+            await super()._dispatch_notification(subscription_id, value)
+            return
+
+        # Global Pump subscription: decode program-data immediately. Create is
+        # handled first, which puts the mint in _tracked_mints; any Buy/Sell event
+        # from the same launch transaction can then be forwarded immediately.
+        events = decode_program_data_logs(logs)
+        if not events:
+            # Keep the old confirmed HTTP fallback only for Create notifications.
+            # For ordinary global trade traffic we intentionally avoid RPC calls.
+            if self._looks_like_create(logs):
+                await super()._dispatch_notification(subscription_id, value)
+            return
+
+        for event in events:
+            if isinstance(event, PumpCreateEvent):
+                if not event.is_sol_paired:
+                    continue
+                await self.track_mint(event.mint)
+                await self.on_event(event)
+            elif isinstance(event, PumpTradeEvent) and event.mint in self._tracked_mints:
+                await self.on_event(event)
+
 
 class SniperBurstRuntime(PumpBurstRuntime):
     """Fast PAPER launch-sniper runtime.
 
-    This runtime is intentionally separate from migration mode. It uses a strict
-    four-second entry window, processed Pump logs, a short exit scheduler and a
-    scalp-oriented exit policy designed to bank an early move instead of holding
-    through the first launch reversal.
+    Entry is now a true launch micro-burst: the initial Create price is sampled,
+    two early Pump trades are enough to qualify after 100ms, and we refuse to
+    chase a token that has already moved more than 8% from Create before entry.
+    Exit remains the short scalp policy added for the previous PAPER iteration.
     """
 
     WATCHDOG_INTERVAL_SECONDS = 0.01
+    ENTRY_LATENCY_MS = 25
+    ENTRY_MIN_AGE_MS = 100
+    ENTRY_MAX_AGE_MS = 1500
+    ENTRY_MIN_SAMPLES = 3
+    ENTRY_MIN_PRICE_CHANGE_PCT = 0.75
+    ENTRY_MIN_TRADES_PER_SEC = 2.0
+    ENTRY_MIN_NET_FLOW_SOL_PER_SEC = 0.02
+    ENTRY_MIN_ACCELERATION_PCT_S2 = 0.0
+    ENTRY_MIN_BUY_SELL_RATIO = 1.5
+    ENTRY_CONFIRMATIONS_REQUIRED = 1
+    MAX_ENTRY_MOVE_PCT = 8.0
+
     EXIT_LATENCY_MS = 25
     TAKE_PROFIT_PCT = 10.0
     TRAILING_ACTIVATION_PCT = 8.0
@@ -58,10 +130,33 @@ class SniperBurstRuntime(PumpBurstRuntime):
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
-        # Replace only this runtime's listener. Migration mode continues to use
-        # PumpLogsListener with confirmed commitment.
         self.listener = SniperPumpLogsListener(self.on_event, self.on_feed_status)
         self._sniper_entry_lock = asyncio.Lock()
+
+    @classmethod
+    def _new_entry_engine(cls) -> BurstEngine:
+        return BurstEngine(
+            min_age_ms=cls.ENTRY_MIN_AGE_MS,
+            max_age_ms=cls.ENTRY_MAX_AGE_MS,
+            min_samples=cls.ENTRY_MIN_SAMPLES,
+            min_price_change_pct=cls.ENTRY_MIN_PRICE_CHANGE_PCT,
+            min_trades_per_sec=cls.ENTRY_MIN_TRADES_PER_SEC,
+            min_net_flow_sol_per_sec=cls.ENTRY_MIN_NET_FLOW_SOL_PER_SEC,
+            min_acceleration_pct_s2=cls.ENTRY_MIN_ACCELERATION_PCT_S2,
+            min_buy_sell_ratio=cls.ENTRY_MIN_BUY_SELL_RATIO,
+            confirmations_required=cls.ENTRY_CONFIRMATIONS_REQUIRED,
+        )
+
+    @classmethod
+    def _entry_move_too_late(cls, result: MomentumResult | None) -> bool:
+        return bool(result is not None and result.price_change_pct > cls.MAX_ENTRY_MOVE_PCT)
+
+    @classmethod
+    def _retime_pending_entry(cls, ctx: TokenContext) -> None:
+        if ctx.pending_entry is not None:
+            ctx.pending_entry.target_mono_ms = (
+                ctx.pending_entry.signal_mono_ms + cls.ENTRY_LATENCY_MS
+            )
 
     async def start(self) -> None:
         if self._tasks:
@@ -73,6 +168,51 @@ class SniperBurstRuntime(PumpBurstRuntime):
                 name="pumpburst-sniper-entry",
             )
         )
+
+    async def _on_create(self, event: PumpCreateEvent) -> None:
+        await super()._on_create(event)
+        ctx = self.contexts.get(event.mint)
+        if ctx is None:
+            return
+
+        # Replace the old one-second BurstEngine immediately after Create. Seed
+        # it with the deterministic Pump Create curve price so the next two trade
+        # events measure movement from launch rather than from a later sample.
+        ctx.engine = self._new_entry_engine()
+        if ctx.last_price_sol > 0:
+            ctx.engine.add(
+                MarketSample(
+                    elapsed_ms=0,
+                    price=ctx.last_price_sol,
+                    trades_total=0,
+                    buy_sol_total=0.0,
+                    sell_sol_total=0.0,
+                )
+            )
+
+    async def _on_trade(self, event: PumpTradeEvent) -> None:
+        await super()._on_trade(event)
+        ctx = self.contexts.get(event.mint)
+        if ctx is None or ctx.position_id is not None or ctx.traded:
+            return
+
+        if self._entry_move_too_late(ctx.latest_momentum):
+            ctx.pending_entry = None
+            await self._reject_and_untrack(
+                ctx,
+                f"entry chase blocked: launch move {ctx.latest_momentum.price_change_pct:+.2f}% "
+                f"> +{self.MAX_ENTRY_MOVE_PCT:.2f}%",
+            )
+            return
+
+        if ctx.pending_entry is not None:
+            self._retime_pending_entry(ctx)
+            if ctx.view is not None:
+                ctx.view.reason = (
+                    f"FAST BUY pending {self.ENTRY_LATENCY_MS}ms | "
+                    f"{ctx.pending_entry.signal_reason}"
+                )
+                self.state.upsert_launch(ctx.view)
 
     @staticmethod
     def _restored_curve_state(position: Position) -> tuple[int, int, float]:
@@ -120,6 +260,7 @@ class SniperBurstRuntime(PumpBurstRuntime):
             and ctx.position_id is None
             and not ctx.traded
             and not SniperBurstRuntime._sniper_window_expired(ctx, now_mono)
+            and not SniperBurstRuntime._entry_move_too_late(result)
             and now_mono >= pending.target_mono_ms
             and result is not None
             and result.decision is Decision.SELECT
@@ -146,6 +287,15 @@ class SniperBurstRuntime(PumpBurstRuntime):
                     f"sniper window expired: no BUY after {ctx.engine.max_age_ms / 1000:.1f}s",
                 )
                 return
+            if self._entry_move_too_late(ctx.latest_momentum):
+                ctx.pending_entry = None
+                move = ctx.latest_momentum.price_change_pct if ctx.latest_momentum else 0.0
+                await self._reject_and_untrack(
+                    ctx,
+                    f"entry chase blocked: launch move {move:+.2f}% "
+                    f"> +{self.MAX_ENTRY_MOVE_PCT:.2f}%",
+                )
+                return
             await super()._execute_entry(ctx, now_mono)
 
     async def _sniper_entry_scheduler(self) -> None:
@@ -165,13 +315,7 @@ class SniperBurstRuntime(PumpBurstRuntime):
             raise
 
     async def _evaluate_exit(self, ctx: TokenContext, position: Position, now_mono: int) -> None:
-        """Scalp exit policy for LEGACY_BURST only.
-
-        The old shared ExitEngine armed trailing at +3%, which is too close to
-        breakeven for a $5 Pump trade after round-trip fees. This policy first
-        banks +10%, trails only after +8%, preserves the configured hard stop and
-        negative-momentum escape, and refuses to hold longer than five seconds.
-        """
+        """Scalp exit policy for LEGACY_BURST only."""
         if ctx.pending_exit is not None or ctx.exit_in_flight or ctx.last_price_sol <= 0:
             return
         try:
@@ -234,8 +378,6 @@ class SniperBurstRuntime(PumpBurstRuntime):
             )
 
     async def _sniper_sol_usd_price(self) -> float:
-        # Kept behind a tiny method so exit timing can be tested/mocked without
-        # changing the shared oracle implementation.
         from .oracle import sol_usd_oracle
 
         return await sol_usd_oracle.price()
