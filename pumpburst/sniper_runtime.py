@@ -103,9 +103,9 @@ class SniperPumpLogsListener(PumpLogsListener):
 class SniperBurstRuntime(PumpBurstRuntime):
     """Fast PAPER launch-sniper runtime.
 
-    Entry is now a true launch micro-burst: the initial Create price is sampled,
-    two early Pump trades are enough to qualify after 100ms, and we refuse to
-    chase a token that has already moved more than 8% from Create before entry.
+    Entry is a launch micro-burst: the initial Create price is sampled, three
+    early Pump trades are required so acceleration is measurable, and we refuse
+    to chase a token that has already moved more than 8% from Create before entry.
     Exit remains the short scalp policy added for the previous PAPER iteration.
     """
 
@@ -113,11 +113,11 @@ class SniperBurstRuntime(PumpBurstRuntime):
     ENTRY_LATENCY_MS = 25
     ENTRY_MIN_AGE_MS = 100
     ENTRY_MAX_AGE_MS = 1500
-    ENTRY_MIN_SAMPLES = 3
+    ENTRY_MIN_SAMPLES = 4
     ENTRY_MIN_PRICE_CHANGE_PCT = 0.75
     ENTRY_MIN_TRADES_PER_SEC = 2.0
     ENTRY_MIN_NET_FLOW_SOL_PER_SEC = 0.02
-    ENTRY_MIN_ACCELERATION_PCT_S2 = 0.0
+    ENTRY_MIN_ACCELERATION_PCT_S2 = 0.02
     ENTRY_MIN_BUY_SELL_RATIO = 1.5
     ENTRY_CONFIRMATIONS_REQUIRED = 1
     MAX_ENTRY_MOVE_PCT = 8.0
@@ -176,8 +176,8 @@ class SniperBurstRuntime(PumpBurstRuntime):
             return
 
         # Replace the old one-second BurstEngine immediately after Create. Seed
-        # it with the deterministic Pump Create curve price so the next two trade
-        # events measure movement from launch rather than from a later sample.
+        # it with the deterministic Pump Create curve price so the next three trade
+        # events can measure both launch movement and actual acceleration.
         ctx.engine = self._new_entry_engine()
         if ctx.last_price_sol > 0:
             ctx.engine.add(
