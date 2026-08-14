@@ -19,7 +19,7 @@ _DASHBOARD_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ),
     (
         ".bottomgrid{display:grid;grid-template-columns:1.18fr 1fr;gap:10px;min-width:0}",
-        ".bottomgrid{display:grid;grid-template-columns:minmax(360px,.95fr) minmax(0,1.45fr);gap:10px;min-width:0}",
+        ".bottomgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}",
     ),
     (
         ".scroll{overflow:auto;max-width:100%}",
@@ -232,7 +232,7 @@ def localize_payload(value: Any, *, key: str | None = None) -> Any:
     if isinstance(value, dict):
         return {item_key: localize_payload(item, key=item_key) for item_key, item in value.items()}
     if isinstance(value, list):
-        return [localize_payload(item, key=key) for item in value]
+        return [localize_payload(item, key=key) for item_key, item in value.items()]
     if isinstance(value, str) and key in _LOCALIZED_KEYS:
         return to_english_text(value)
     return value
