@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import asdict
+from datetime import datetime
 
 from .config import settings
 from .models import ClosedTrade, Decision, LaunchView, Position
@@ -17,9 +18,21 @@ class RuntimeState:
         self.open_positions: dict[str, Position] = {}
         self.closed_trades: deque[ClosedTrade] = deque(maxlen=50)
         self.store: SQLiteStore | None = None
+
+        # Lifetime PAPER ledger totals. These survive START/STOP and process restarts.
         self.realized_pnl_total = 0.0
         self.closed_count_total = 0
         self.wins_total = 0
+
+        # Current START-session totals. These are dashboard analytics only and do
+        # not alter the durable PAPER ledger or available-cash accounting.
+        self.session_realized_pnl_total = 0.0
+        self.session_closed_count_total = 0
+        self.session_wins_total = 0
+        self.session_launch_count = 0
+        self._session_launch_mints: set[str] = set()
+        self._session_started_dt: datetime | None = None
+
         self.feed_status = "idle"
         self.feed_error: str | None = None
         # feed_events is the current START-session unique-event count.
@@ -45,10 +58,26 @@ class RuntimeState:
         self.feed_status = status
         self.feed_error = error
 
-    def reset_trading_session(self) -> None:
-        """Start a clean dashboard/feed session without touching PAPER ledger state."""
+    @staticmethod
+    def _parse_utc(value: str | None) -> datetime | None:
+        if not value:
+            return None
+        try:
+            return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        except ValueError:
+            return None
+
+    def reset_trading_session(self, *, started_utc: str | None = None) -> None:
+        """Start clean session analytics without touching the durable PAPER ledger."""
+        session_start = started_utc or iso_utc()
         self.feed_events = 0
-        self.feed_session_started_utc = iso_utc()
+        self.feed_session_started_utc = session_start
+        self._session_started_dt = self._parse_utc(session_start) or now_utc()
+        self.session_realized_pnl_total = 0.0
+        self.session_closed_count_total = 0
+        self.session_wins_total = 0
+        self.session_launch_count = 0
+        self._session_launch_mints.clear()
         self.launches.clear()
         self.selected.clear()
         self.rejected.clear()
@@ -59,6 +88,13 @@ class RuntimeState:
             self.feed_events += 1
         self.feed_events_total += 1
         self.last_feed_event_utc = iso_utc()
+
+    def note_session_launch(self, mint: str) -> None:
+        """Count one unique Pump Create observed while the START session is running."""
+        if self._session_started_dt is None or mint in self._session_launch_mints:
+            return
+        self._session_launch_mints.add(mint)
+        self.session_launch_count += 1
 
     def available_cash_usd(self) -> float:
         open_cost = sum(item.wallet_budget_usd for item in self.open_positions.values())
@@ -84,13 +120,24 @@ class RuntimeState:
         if self.store is not None:
             self.store.save_position(position)
 
+    def _belongs_to_current_session(self, opened_utc: datetime) -> bool:
+        return bool(self._session_started_dt is not None and opened_utc >= self._session_started_dt)
+
     def close_position(self, trade: ClosedTrade) -> None:
         self.open_positions.pop(trade.position_id, None)
         self.closed_trades.appendleft(trade)
+
         self.realized_pnl_total += trade.pnl_usd
         self.closed_count_total += 1
         if trade.pnl_usd > 0:
             self.wins_total += 1
+
+        if self._belongs_to_current_session(trade.opened_utc):
+            self.session_realized_pnl_total += trade.pnl_usd
+            self.session_closed_count_total += 1
+            if trade.pnl_usd > 0:
+                self.session_wins_total += 1
+
         if self.store is not None:
             self.store.close_position(trade)
 
@@ -99,13 +146,15 @@ class RuntimeState:
         value = position.metadata.get("mark_net_usd")
         if isinstance(value, (int, float)):
             return max(0.0, float(value))
-        # A just-opened position may not have received its first Jupiter mark yet.
+        # A just-opened position may not have received its first mark yet.
         # Use cost temporarily rather than showing a fictitious instant loss.
         return position.wallet_budget_usd
 
     def dashboard(self) -> dict:
         now = now_utc()
         launches = sorted(self.launches.values(), key=lambda item: item.launch_utc, reverse=True)[:30]
+
+        # Lifetime/current-ledger values retained for executor accounting and history.
         open_cost = sum(item.wallet_budget_usd for item in self.open_positions.values())
         open_value = sum(self._marked_value(item) for item in self.open_positions.values())
         unrealized_pnl = open_value - open_cost
@@ -113,6 +162,25 @@ class RuntimeState:
         cash_balance = starting_balance + self.realized_pnl_total - open_cost
         total_pnl = self.realized_pnl_total + unrealized_pnl
         equity = cash_balance + open_value
+
+        # Session-only values are based exclusively on positions opened after the
+        # latest START. This prevents historical ledger totals from polluting the
+        # live experiment's P&L, win rate, and trade counts.
+        session_positions = [
+            item
+            for item in self.open_positions.values()
+            if self._belongs_to_current_session(item.opened_utc)
+        ]
+        session_open_cost = sum(item.wallet_budget_usd for item in session_positions)
+        session_open_value = sum(self._marked_value(item) for item in session_positions)
+        session_unrealized_pnl = session_open_value - session_open_cost
+        session_total_pnl = self.session_realized_pnl_total + session_unrealized_pnl
+        session_cash_balance = (
+            starting_balance + self.session_realized_pnl_total - session_open_cost
+        )
+        session_equity = session_cash_balance + session_open_value
+        session_losses = self.session_closed_count_total - self.session_wins_total
+        lifetime_losses = self.closed_count_total - self.wins_total
 
         return {
             "mode": settings.mode,
@@ -128,21 +196,19 @@ class RuntimeState:
             "feed": {
                 "status": self.feed_status,
                 "error": self.feed_error,
-                # Backward-compatible `events` now has an unambiguous meaning:
-                # unique migrations belonging to the current START session.
                 "events": self.feed_events,
                 "events_since_start": self.feed_events,
                 "events_total": self.feed_events_total,
+                "session_launches": self.session_launch_count,
                 "session_started_utc": self.feed_session_started_utc,
                 "last_event_utc": self.last_feed_event_utc,
             },
             "financial": {
+                # Existing fields remain lifetime/current-ledger for compatibility.
                 "starting_balance_usd": starting_balance,
                 "cash_balance_usd": cash_balance,
                 "open_cost_usd": open_cost,
                 "open_value_usd": open_value,
-                # Backward-compatible field used by the existing dashboard; it
-                # now means current marked value, not historical entry cost.
                 "open_capital_usd": open_value,
                 "unrealized_pnl_usd": unrealized_pnl,
                 "realized_pnl_usd": self.realized_pnl_total,
@@ -151,10 +217,33 @@ class RuntimeState:
                 "open_positions_count": len(self.open_positions),
                 "closed_trades_count": self.closed_count_total,
                 "wins": self.wins_total,
-                "losses": self.closed_count_total - self.wins_total,
+                "losses": lifetime_losses,
                 "win_rate_pct": (
                     self.wins_total / self.closed_count_total * 100
                     if self.closed_count_total
+                    else None
+                ),
+                # Explicit lifetime aliases make the API semantics unambiguous.
+                "lifetime_realized_pnl_usd": self.realized_pnl_total,
+                "lifetime_total_pnl_usd": total_pnl,
+                "lifetime_closed_trades_count": self.closed_count_total,
+                "lifetime_wins": self.wins_total,
+                "lifetime_losses": lifetime_losses,
+                # Session-only experiment metrics shown by the dashboard.
+                "session_cash_balance_usd": session_cash_balance,
+                "session_open_cost_usd": session_open_cost,
+                "session_open_value_usd": session_open_value,
+                "session_unrealized_pnl_usd": session_unrealized_pnl,
+                "session_realized_pnl_usd": self.session_realized_pnl_total,
+                "session_total_pnl_usd": session_total_pnl,
+                "session_equity_usd": session_equity,
+                "session_open_positions_count": len(session_positions),
+                "session_closed_trades_count": self.session_closed_count_total,
+                "session_wins": self.session_wins_total,
+                "session_losses": session_losses,
+                "session_win_rate_pct": (
+                    self.session_wins_total / self.session_closed_count_total * 100
+                    if self.session_closed_count_total
                     else None
                 ),
             },
@@ -163,8 +252,9 @@ class RuntimeState:
             "rejected": [self._launch_json(item, now) for item in self.rejected],
             "open_positions": [self._position_json(item) for item in self.open_positions.values()],
             "closed_trades": [item.as_json() for item in self.closed_trades],
-            # Top-level P&L is now true mark-to-market P&L.
+            # Backward-compatible top-level P&L remains lifetime/current-ledger.
             "paper_pnl_usd": total_pnl,
+            "session_pnl_usd": session_total_pnl,
         }
 
     @staticmethod
