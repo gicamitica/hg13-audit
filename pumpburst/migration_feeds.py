@@ -4,8 +4,9 @@ import asyncio
 import base64
 import hashlib
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 
 import base58
 import websockets
@@ -121,17 +122,20 @@ def extract_meteora_context(
 class PumpPortalMigrationFeed:
     """Free PumpPortal creation + migration streams on one websocket.
 
-    New-token events are used only as a short-lived metadata/creator cache. They
-    never become strategy events and can never trigger an entry. The strategy
-    still starts only when subscribeMigration emits the later migration event.
+    New-token events are cache-only and never become strategy events. The cache
+    is persisted locally so creator/name/symbol hints survive PumpBurst restarts.
+    The strategy still starts only when subscribeMigration emits the later event.
     """
 
     MAX_TOKEN_HINTS = 50_000
+    CACHE_FILENAME = "pumpportal-token-hints.json"
 
     def __init__(self, on_event, on_status) -> None:
         self.on_event = on_event
         self.on_status = on_status
         self._token_hints: dict[str, PumpTokenHint] = {}
+        self._cache_path = Path(settings.db_path).parent / self.CACHE_FILENAME
+        self._load_token_hints()
 
     @property
     def configured(self) -> bool:
@@ -148,6 +152,40 @@ class PumpPortalMigrationFeed:
     def is_creation_message(message: dict) -> bool:
         return str(message.get("txType") or "").casefold() == "create"
 
+    def _load_token_hints(self) -> None:
+        try:
+            raw = json.loads(self._cache_path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return
+        except Exception:
+            return
+        if not isinstance(raw, dict):
+            return
+        for mint, value in raw.items():
+            if not isinstance(mint, str) or not isinstance(value, dict):
+                continue
+            self._token_hints[mint] = PumpTokenHint(
+                name=(str(value["name"]).strip() if value.get("name") else None),
+                symbol=(str(value["symbol"]).strip() if value.get("symbol") else None),
+                creator=(str(value["creator"]).strip() if value.get("creator") else None),
+            )
+        while len(self._token_hints) > self.MAX_TOKEN_HINTS:
+            self._token_hints.pop(next(iter(self._token_hints)))
+
+    def _persist_token_hints(self) -> None:
+        try:
+            self._cache_path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self._cache_path.with_suffix(self._cache_path.suffix + ".tmp")
+            payload = {mint: asdict(hint) for mint, hint in self._token_hints.items()}
+            tmp.write_text(
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")),
+                encoding="utf-8",
+            )
+            tmp.replace(self._cache_path)
+        except Exception:
+            # Persistence must never disconnect the live PumpPortal feed.
+            return
+
     def remember_creation(self, message: dict) -> None:
         mint = str(message.get("mint") or "").strip()
         if not mint:
@@ -160,6 +198,7 @@ class PumpPortalMigrationFeed:
         )
         while len(self._token_hints) > self.MAX_TOKEN_HINTS:
             self._token_hints.pop(next(iter(self._token_hints)))
+        self._persist_token_hints()
 
     def migration_event(self, message: dict) -> MigrationEvent | None:
         mint = str(message.get("mint") or "").strip()
