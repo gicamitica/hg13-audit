@@ -85,13 +85,11 @@ class RuntimeState:
         self.rejected.clear()
 
     def end_trading_session(self) -> None:
-        """Freeze session counters at STOP while lifetime feed/ledger state continues."""
+        """Freeze launch-session analytics at STOP while ledger exits can finish."""
         self.session_active = False
 
-    def note_feed_event(self, *, session: bool | None = None) -> None:
-        """Count one unique feed delivery; active-session counting stops at STOP."""
-        if session is None:
-            session = self.session_active
+    def note_feed_event(self, *, session: bool = True) -> None:
+        """Count one unique feed delivery, optionally in the current START bucket."""
         if session:
             self.feed_events += 1
         self.feed_events_total += 1
