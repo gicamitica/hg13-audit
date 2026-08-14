@@ -9,20 +9,50 @@ _DASHBOARD_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ("toLocaleTimeString('ro-RO'", "toLocaleTimeString('en-GB'"),
     ("București", "Bucharest"),
     ("Migration sniper · Pump.fun + Meteora · PAPER", "First executable scalp · post-launch tx · fixed 5s · PAPER"),
+    # Replace metric bindings before generic word translations can alter the
+    # source snippets. The dashboard is session-first; lifetime ledger totals
+    # remain available through explicit API aliases and the equity card.
+    (
+        "tp.textContent=money(f.total_pnl_usd);",
+        "tp.textContent=money(f.session_total_pnl_usd??0);",
+    ),
+    (
+        "tp.className=`v ${pnlCls(f.total_pnl_usd)}`;",
+        "tp.className=`v ${pnlCls(f.session_total_pnl_usd??0)}`;",
+    ),
+    (
+        "document.getElementById('realizedMini').textContent=`realizat ${money(f.realized_pnl_usd)}`;",
+        "document.getElementById('realizedMini').textContent=`session realized ${money(f.session_realized_pnl_usd??0)} · lifetime ${money(f.lifetime_realized_pnl_usd??f.realized_pnl_usd)}`;",
+    ),
+    (
+        "document.getElementById('wl').textContent=`${f.wins||0} / ${f.losses||0}`;",
+        "document.getElementById('wl').textContent=`${f.session_wins||0} / ${f.session_losses||0}`;",
+    ),
+    (
+        "document.getElementById('tradesTotal').textContent=`${f.closed_trades_count||0} total`;",
+        "document.getElementById('tradesTotal').textContent=`${f.session_closed_trades_count||0} session trades`;",
+    ),
+    ("f.win_rate_pct", "f.session_win_rate_pct"),
+    (
+        "document.getElementById('eventsSession').textContent=String(feed.events_since_start??feed.events??0);",
+        "document.getElementById('eventsSession').textContent=String(feed.session_launches??0);",
+    ),
     ("MIGRĂRI DETECTATE", "NEW PUMP LAUNCHES"),
     ("CANDIDAȚI BUY", "FIRST EXECUTABLE BUYS"),
     ("RESPINSE", "TECHNICAL SKIPS"),
     ("POZIȚII DESCHISE PAPER", "OPEN 5s SCALPS"),
     ("ISTORIC TRADING", "5s SCALP HISTORY"),
-    ("Migrări detectate", "New launches"),
+    ("Migrări detectate", "Actual launches"),
     ("Migrări", "Launches"),
     ("Candidați", "Auto Buys"),
     ("Poziții deschise", "Open Scalps"),
     ("Poziții", "Scalps"),
     ("Istoric", "History"),
-    ("P&L total", "Total P&L"),
+    ("Equity PAPER", "Ledger Equity"),
+    ("P&L total", "Session P&L"),
+    ("Win / Loss", "Session Win / Loss"),
     ("realizat", "realized"),
-    ("Rată de succes", "Win Rate"),
+    ("Rată de succes", "Session Win Rate"),
     ("valoare", "value"),
     ("Evenimente sesiune", "Session Launches"),
     ("ExitGuard PROFIT / LOSS STALL", "FIXED SCALP · SELL @ 5.0s"),
