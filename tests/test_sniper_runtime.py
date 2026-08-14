@@ -53,3 +53,21 @@ def test_sniper_entry_is_not_ready_after_position_is_traded():
     ctx = context()
     ctx.traded = True
     assert SniperBurstRuntime._entry_ready(ctx, 1100) is False
+
+
+def test_sniper_entry_cannot_execute_at_or_after_four_second_deadline():
+    ctx = context(target=3900)
+    assert SniperBurstRuntime._entry_ready(ctx, 3999) is True
+    assert SniperBurstRuntime._entry_ready(ctx, 4000) is False
+    assert SniperBurstRuntime._entry_ready(ctx, 4100) is False
+
+
+def test_sniper_deadline_comes_from_burst_engine():
+    ctx = context()
+    ctx.engine.max_age_ms = 2500
+    assert SniperBurstRuntime._sniper_window_expired(ctx, 2499) is False
+    assert SniperBurstRuntime._sniper_window_expired(ctx, 2500) is True
+
+
+def test_sniper_watchdog_runs_at_fifty_milliseconds():
+    assert SniperBurstRuntime.WATCHDOG_INTERVAL_SECONDS == 0.05
