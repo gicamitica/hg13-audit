@@ -1,0 +1,55 @@
+from pumpburst.models import Decision, MomentumState
+from pumpburst.momentum import MomentumResult
+from pumpburst.runtime import PendingEntry, TokenContext
+from pumpburst.sniper_runtime import SniperBurstRuntime
+from pumpburst.timeutil import now_utc
+
+
+def momentum(decision=Decision.SELECT, state=MomentumState.CONTINUE):
+    return MomentumResult(
+        decision=decision,
+        state=state,
+        reason="burst",
+        price_change_pct=5.0,
+        trades_per_sec=4.0,
+        buy_sol_per_sec=0.5,
+        sell_sol_per_sec=0.1,
+        net_flow_sol_per_sec=0.4,
+        price_velocity_pct_s=3.0,
+        price_acceleration_pct_s2=1.0,
+    )
+
+
+def context(target=1100):
+    return TokenContext(
+        mint="mint",
+        symbol="TEST",
+        name="Test",
+        launch_utc=now_utc(),
+        launch_mono_ms=0,
+        pending_entry=PendingEntry(
+            signal_mono_ms=1000,
+            target_mono_ms=target,
+            signal_price_sol=1.0,
+            signal_reason="burst",
+        ),
+        latest_momentum=momentum(),
+    )
+
+
+def test_sniper_entry_becomes_ready_without_an_extra_market_tick():
+    ctx = context()
+    assert SniperBurstRuntime._entry_ready(ctx, 1099) is False
+    assert SniperBurstRuntime._entry_ready(ctx, 1100) is True
+
+
+def test_sniper_entry_rejects_reversal_at_latency_boundary():
+    ctx = context()
+    ctx.latest_momentum = momentum(state=MomentumState.REVERSAL)
+    assert SniperBurstRuntime._entry_ready(ctx, 1100) is False
+
+
+def test_sniper_entry_is_not_ready_after_position_is_traded():
+    ctx = context()
+    ctx.traded = True
+    assert SniperBurstRuntime._entry_ready(ctx, 1100) is False
