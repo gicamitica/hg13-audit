@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from pumpburst.models import Decision, MomentumState
 from pumpburst.momentum import MomentumResult
 from pumpburst.runtime import PendingEntry, TokenContext
@@ -71,3 +73,32 @@ def test_sniper_deadline_comes_from_burst_engine():
 
 def test_sniper_watchdog_runs_at_fifty_milliseconds():
     assert SniperBurstRuntime.WATCHDOG_INTERVAL_SECONDS == 0.05
+
+
+def test_restart_recovery_restores_persisted_curve_state():
+    position = SimpleNamespace(
+        metadata={
+            "entry_price_sol": 0.00000123,
+            "virtual_sol_reserves": 31_000_000_000,
+            "virtual_token_reserves": 900_000_000_000_000,
+        }
+    )
+    assert SniperBurstRuntime._restored_curve_state(position) == (
+        31_000_000_000,
+        900_000_000_000_000,
+        0.00000123,
+    )
+
+
+def test_restart_recovery_prefers_newer_persisted_curve_mark():
+    position = SimpleNamespace(
+        metadata={
+            "entry_price_sol": 1.0,
+            "virtual_sol_reserves": 10,
+            "virtual_token_reserves": 20,
+            "last_price_sol": 2.0,
+            "last_virtual_sol_reserves": 30,
+            "last_virtual_token_reserves": 40,
+        }
+    )
+    assert SniperBurstRuntime._restored_curve_state(position) == (30, 40, 2.0)
