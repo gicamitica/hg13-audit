@@ -26,9 +26,9 @@ def test_dashboard_translation_is_english_only_for_visible_labels() -> None:
 
     assert '<html lang="en">' in translated
     assert "Bucharest" in translated
-    assert "First-price scalp · Pump.fun · fixed 5s · PAPER" in translated
+    assert "First executable scalp · post-launch tx · fixed 5s · PAPER" in translated
     assert "NEW PUMP LAUNCHES" in translated
-    assert "FIRST-PRICE BUYS" in translated
+    assert "FIRST EXECUTABLE BUYS" in translated
     assert "TECHNICAL SKIPS" in translated
     assert "OPEN 5s SCALPS" in translated
     assert "FIXED SCALP · SELL @ 5.0s" in translated
