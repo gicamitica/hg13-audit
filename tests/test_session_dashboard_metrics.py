@@ -113,4 +113,6 @@ def test_session_launches_are_unique_and_freeze_at_stop() -> None:
     stopped = state.dashboard()
     assert stopped["feed"]["session_active"] is False
     assert stopped["feed"]["session_launches"] == 2
-    assert stopped["feed"]["events_since_start"] == 2
+    # Feed delivery history remains backward compatible; only actual-launch
+    # session analytics freeze at STOP.
+    assert stopped["feed"]["events_since_start"] == 3
