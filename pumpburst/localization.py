@@ -4,11 +4,35 @@ import re
 from typing import Any
 
 
+_HISTORY_TABLE_JS = r"""function historyTable(trades,issues,tz){const merged=[...(trades||[]).map(r=>({...r,_kind:'trade',_ts:r.closed_utc||r.opened_utc})),...(issues||[]).map(r=>({...r,_kind:'issue',_ts:r.launch_utc}))].filter(r=>r._ts).sort((a,b)=>new Date(b._ts)-new Date(a._ts));const list=merged.slice(0,18);if(!list.length)return {html:'<div class=\"empty\">No scalp results or execution issues yet.</div>',shown:0,total:0};const body=list.map(r=>{if(r._kind==='issue')return `<tr class=\"history-issue\"><td><span class=\"badgestatus reject\">ISSUE</span></td><td>${tokenCell(r)}</td><td>—</td><td>—</td><td>—</td><td class=\"reason reject\" title=\"${esc(r.reason||'')}\">${esc(shortReason(r.reason))}</td><td>${localTime(r.launch_utc,tz)}</td></tr>`;return `<tr><td><span class=\"badgestatus select\">SCALP</span></td><td>${tokenCell(r)}</td><td class=\"pnl ${pnlCls(r.pnl_usd)}\">${money(r.pnl_usd)}</td><td class=\"pnl ${pnlCls(r.return_pct)}\">${num(r.return_pct,1)}%</td><td>${compactHold(r.hold_ms)}</td><td class=\"reason\" title=\"${esc(r.exit_reason||'')}\">${esc(shortReason(r.exit_reason))}</td><td>${localTime(r.closed_utc,tz)}</td></tr>`}).join('');return {html:`<table><thead><tr><th>Type</th><th>Meme</th><th>P&L</th><th>Return</th><th>Hold</th><th>Reason</th><th>Time</th></tr></thead><tbody>${body}</tbody></table>`,shown:list.length,total:merged.length}}
+function renderTrading"""
+
+
 _DASHBOARD_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ('<html lang="ro">', '<html lang="en">'),
     ("toLocaleTimeString('ro-RO'", "toLocaleTimeString('en-GB'"),
     ("București", "Bucharest"),
     ("Migration sniper · Pump.fun + Meteora · PAPER", "First executable scalp · post-launch tx · fixed 5s · PAPER"),
+    (
+        ".topgrid{display:grid;grid-template-columns:1.04fr 1.04fr 1fr;gap:10px;min-width:0}",
+        ".topgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0}",
+    ),
+    (
+        ".bottomgrid{display:grid;grid-template-columns:1.18fr 1fr;gap:10px;min-width:0}",
+        ".bottomgrid{display:grid;grid-template-columns:minmax(330px,.72fr) minmax(0,1.7fr);gap:10px;min-width:0}",
+    ),
+    (
+        ".scroll{overflow:auto;max-width:100%}",
+        ".scroll{overflow:auto;max-width:100%}#tradesWrap{max-height:520px}.history-issue td{background:rgba(255,100,110,.035)}",
+    ),
+    (
+        '<div class="card"><div class="title"><span>RESPINSE</span><span class="count" id="rejectedCount">0</span></div><div class="scroll" id="rejectedWrap"></div></div>',
+        "",
+    ),
+    (
+        '<div class="card"><div class="title"><span>ISTORIC TRADING</span><span class="count">recent</span></div>',
+        '<div class="card"><div class="title"><span>ISTORIC TRADING</span><span class="count" id="historyCount">recent</span></div>',
+    ),
     # Replace metric bindings before generic word translations can alter the
     # source snippets. The dashboard is session-first; lifetime ledger totals
     # remain available through explicit API aliases and the equity card.
@@ -37,11 +61,23 @@ _DASHBOARD_REPLACEMENTS: tuple[tuple[str, str], ...] = (
         "document.getElementById('eventsSession').textContent=String(feed.events_since_start??feed.events??0);",
         "document.getElementById('eventsSession').textContent=String(feed.session_launches??0);",
     ),
+    (
+        "document.getElementById('rejectedCount').textContent=String(rejected.length);",
+        "",
+    ),
+    (
+        "document.getElementById('rejectedWrap').innerHTML=migrationTable(rejected,'rejected');",
+        "",
+    ),
+    (
+        "document.getElementById('tradesWrap').innerHTML=tradeTable(d.closed_trades||[],d.timezone);",
+        "const historyRows=historyTable(d.closed_trades||[],rejected,d.timezone);document.getElementById('tradesWrap').innerHTML=historyRows.html;const historyCountEl=document.getElementById('historyCount');if(historyCountEl)historyCountEl.textContent=`${historyRows.shown} shown · ${historyRows.total} recent`;",
+    ),
     ("MIGRĂRI DETECTATE", "NEW PUMP LAUNCHES"),
     ("CANDIDAȚI BUY", "FIRST EXECUTABLE BUYS"),
     ("RESPINSE", "TECHNICAL SKIPS"),
     ("POZIȚII DESCHISE PAPER", "OPEN 5s SCALPS"),
-    ("ISTORIC TRADING", "5s SCALP HISTORY"),
+    ("ISTORIC TRADING", "5s SCALP HISTORY + ISSUES"),
     ("Migrări detectate", "Actual launches"),
     ("Migrări", "Launches"),
     ("Candidați", "Auto Buys"),
@@ -165,6 +201,13 @@ def translate_dashboard_html(html: str) -> str:
     translated = html
     for source, target in _DASHBOARD_REPLACEMENTS:
         translated = translated.replace(source, target)
+    translated = re.sub(
+        r"function tradeTable\(rows,tz\)\{.*?\}\nfunction renderTrading",
+        lambda _: _HISTORY_TABLE_JS,
+        translated,
+        count=1,
+        flags=re.S,
+    )
     return translated
 
 
