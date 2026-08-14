@@ -192,12 +192,14 @@ async def control_start() -> dict:
     if settings.mode != "PAPER":
         return {"ok": False, "error": "manual control is currently PAPER-only"}
     pump_runtime.resume_entries()
+    runtime_state.reset_trading_session(started_utc=trading_control.started_utc)
     return {"ok": True, "trading": trading_control.as_json()}
 
 
 @app.post("/api/control/stop")
 async def control_stop() -> dict:
     pump_runtime.pause_entries()
+    runtime_state.end_trading_session()
     return {"ok": True, "trading": trading_control.as_json()}
 
 
