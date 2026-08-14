@@ -32,6 +32,7 @@ class RuntimeState:
         self.session_launch_count = 0
         self._session_launch_mints: set[str] = set()
         self._session_started_dt: datetime | None = None
+        self.session_active = False
 
         self.feed_status = "idle"
         self.feed_error: str | None = None
@@ -78,29 +79,34 @@ class RuntimeState:
         self.session_wins_total = 0
         self.session_launch_count = 0
         self._session_launch_mints.clear()
+        self.session_active = True
         self.launches.clear()
         self.selected.clear()
         self.rejected.clear()
 
-    def note_feed_event(self, *, session: bool = True) -> None:
-        """Count one unique feed delivery, optionally in the active START session."""
+    def end_trading_session(self) -> None:
+        """Freeze session counters at STOP while lifetime feed/ledger state continues."""
+        self.session_active = False
+
+    def note_feed_event(self, *, session: bool | None = None) -> None:
+        """Count one unique feed delivery; active-session counting stops at STOP."""
+        if session is None:
+            session = self.session_active
         if session:
             self.feed_events += 1
         self.feed_events_total += 1
         self.last_feed_event_utc = iso_utc()
-
-    def note_session_launch(self, mint: str) -> None:
-        """Count one unique Pump Create observed while the START session is running."""
-        if self._session_started_dt is None or mint in self._session_launch_mints:
-            return
-        self._session_launch_mints.add(mint)
-        self.session_launch_count += 1
 
     def available_cash_usd(self) -> float:
         open_cost = sum(item.wallet_budget_usd for item in self.open_positions.values())
         return settings.paper_starting_balance_usd + self.realized_pnl_total - open_cost
 
     def upsert_launch(self, launch: LaunchView) -> None:
+        is_new = launch.mint not in self.launches
+        if self.session_active and is_new and launch.mint not in self._session_launch_mints:
+            self._session_launch_mints.add(launch.mint)
+            self.session_launch_count += 1
+
         self.launches[launch.mint] = launch
         self._remove_by_mint(self.selected, launch.mint)
         self._remove_by_mint(self.rejected, launch.mint)
@@ -200,6 +206,7 @@ class RuntimeState:
                 "events_since_start": self.feed_events,
                 "events_total": self.feed_events_total,
                 "session_launches": self.session_launch_count,
+                "session_active": self.session_active,
                 "session_started_utc": self.feed_session_started_utc,
                 "last_event_utc": self.last_feed_event_utc,
             },
