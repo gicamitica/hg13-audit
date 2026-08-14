@@ -26,16 +26,16 @@ def test_dashboard_translation_is_english_only_for_visible_labels() -> None:
 
     assert '<html lang="en">' in translated
     assert "Bucharest" in translated
-    assert "Launch sniper · Pump.fun · PAPER" in translated
-    assert "LIVE LAUNCHES" in translated
-    assert "BUY CANDIDATES" in translated
-    assert "REJECTED" in translated
-    assert "OPEN PAPER POSITIONS" in translated
-    assert "SNIPER EXIT · 6% STOP / 3% TRAIL / 20s MAX" in translated
-    assert "TRADING HISTORY" in translated
+    assert "First-price scalp · Pump.fun · fixed 5s · PAPER" in translated
+    assert "NEW PUMP LAUNCHES" in translated
+    assert "FIRST-PRICE BUYS" in translated
+    assert "TECHNICAL SKIPS" in translated
+    assert "OPEN 5s SCALPS" in translated
+    assert "FIXED SCALP · SELL @ 5.0s" in translated
+    assert "5s SCALP HISTORY" in translated
     assert "Win Rate" in translated
-    assert "No open PAPER positions." in translated
-    assert "No closed PAPER trades yet." in translated
+    assert "No open PAPER scalps." in translated
+    assert "No closed PAPER scalps yet." in translated
     assert "toLocaleTimeString('en-GB')" in translated
 
     for stale_label in (
@@ -54,7 +54,7 @@ def test_dashboard_translation_is_english_only_for_visible_labels() -> None:
         assert stale_label not in translated
 
 
-def test_dashboard_translation_uses_usd_trade_size_for_sniper() -> None:
+def test_dashboard_translation_uses_usd_trade_size_for_first_price_runtime() -> None:
     source = """
     renderGuard(d.exit_guard_enabled);
     document.getElementById('size').textContent=`${Number(d.buy_amount_sol||0).toFixed(3)} SOL`;
