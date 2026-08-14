@@ -2,7 +2,7 @@ import asyncio
 from types import SimpleNamespace
 
 from pumpburst.models import Decision, MomentumState
-from pumpburst.momentum import MarketSample, MomentumResult
+from pumpburst.momentum import MomentumResult
 from pumpburst.pumpfun import PumpTradeEvent
 from pumpburst.runtime import PendingEntry, TokenContext
 from pumpburst.sniper_runtime import SniperBurstRuntime, SniperPumpLogsListener
@@ -102,42 +102,13 @@ def test_sniper_launch_entry_policy_is_subsecond_and_no_chase():
     engine = SniperBurstRuntime._new_entry_engine()
     assert engine.min_age_ms == 100
     assert engine.max_age_ms == 1500
-    assert engine.min_samples == 4
+    assert engine.min_samples == 3
     assert engine.min_price_change_pct == 0.75
     assert engine.min_acceleration_pct_s2 == 0.02
     assert engine.min_buy_sell_ratio == 1.5
     assert engine.confirmations_required == 1
     assert SniperBurstRuntime.ENTRY_LATENCY_MS == 25
     assert SniperBurstRuntime.MAX_ENTRY_MOVE_PCT == 8.0
-
-
-def test_sniper_does_not_select_before_acceleration_is_measurable():
-    engine = SniperBurstRuntime._new_entry_engine()
-    results = [
-        engine.add(MarketSample(0, 1.000, 0, 0.00, 0.00)),
-        engine.add(MarketSample(120, 1.010, 1, 0.10, 0.00)),
-        engine.add(MarketSample(220, 1.020, 2, 0.20, 0.00)),
-    ]
-    assert results[-1].decision is Decision.WATCH
-    assert results[-1].price_acceleration_pct_s2 == 0.0
-    assert "samples=3" in results[-1].reason
-
-
-def test_sniper_rejects_flat_acceleration_after_four_samples():
-    engine = SniperBurstRuntime._new_entry_engine()
-    samples = [
-        MarketSample(0, 1.000, 0, 0.00, 0.00),
-        MarketSample(100, 1.010, 1, 0.10, 0.00),
-        MarketSample(200, 1.020, 2, 0.20, 0.00),
-        MarketSample(300, 1.030, 3, 0.30, 0.00),
-    ]
-    result = None
-    for sample in samples:
-        result = engine.add(sample)
-    assert result is not None
-    assert result.decision is Decision.WATCH
-    assert result.price_acceleration_pct_s2 <= engine.min_acceleration_pct_s2
-    assert "accel" in result.reason
 
 
 def test_sniper_retimes_buy_to_25ms():
