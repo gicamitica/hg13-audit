@@ -36,8 +36,8 @@ def test_first_price_entry_models_execution_latency() -> None:
     assert FirstPriceScalpRuntime.ENTRY_LATENCY_MS == 500
 
 
-def test_fixed_scalp_exit_models_execution_latency() -> None:
-    assert FirstPriceScalpRuntime.EXIT_LATENCY_MS == 500
+def test_fixed_scalp_exit_does_not_extend_five_second_hold() -> None:
+    assert FirstPriceScalpRuntime.EXIT_LATENCY_MS == 0
 
 
 def test_fixed_scalp_does_not_exit_before_five_seconds() -> None:
