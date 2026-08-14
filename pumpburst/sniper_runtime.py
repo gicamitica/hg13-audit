@@ -73,19 +73,11 @@ class SniperPumpLogsListener(PumpLogsListener):
 
         mint_scope = self._subscription_mints.get(subscription_id)
         if mint_scope is not None:
-            # Once a mint-specific subscription is active, keep the battle-tested
-            # base decoding/fallback path. Signature de-duplication above makes it
-            # harmless if the global subscription already delivered this tx.
             await super()._dispatch_notification(subscription_id, value)
             return
 
-        # Global Pump subscription: decode program-data immediately. Create is
-        # handled first, which puts the mint in _tracked_mints; any Buy/Sell event
-        # from the same launch transaction can then be forwarded immediately.
         events = decode_program_data_logs(logs)
         if not events:
-            # Keep the old confirmed HTTP fallback only for Create notifications.
-            # For ordinary global trade traffic we intentionally avoid RPC calls.
             if self._looks_like_create(logs):
                 await super()._dispatch_notification(subscription_id, value)
             return
@@ -103,17 +95,16 @@ class SniperPumpLogsListener(PumpLogsListener):
 class SniperBurstRuntime(PumpBurstRuntime):
     """Fast PAPER launch-sniper runtime.
 
-    Entry is a launch micro-burst: the initial Create price is sampled, three
-    early Pump trades are required so acceleration is measurable, and we refuse
-    to chase a token that has already moved more than 8% from Create before entry.
-    Exit remains the short scalp policy added for the previous PAPER iteration.
+    Create plus the first two Pump trades are enough to measure whether launch
+    velocity is increasing or fading. This keeps entry early while still requiring
+    real positive acceleration, and refuses to chase above +8% from Create.
     """
 
     WATCHDOG_INTERVAL_SECONDS = 0.01
     ENTRY_LATENCY_MS = 25
     ENTRY_MIN_AGE_MS = 100
     ENTRY_MAX_AGE_MS = 1500
-    ENTRY_MIN_SAMPLES = 4
+    ENTRY_MIN_SAMPLES = 3
     ENTRY_MIN_PRICE_CHANGE_PCT = 0.75
     ENTRY_MIN_TRADES_PER_SEC = 2.0
     ENTRY_MIN_NET_FLOW_SOL_PER_SEC = 0.02
@@ -175,9 +166,6 @@ class SniperBurstRuntime(PumpBurstRuntime):
         if ctx is None:
             return
 
-        # Replace the old one-second BurstEngine immediately after Create. Seed
-        # it with the deterministic Pump Create curve price so the next three trade
-        # events can measure both launch movement and actual acceleration.
         ctx.engine = self._new_entry_engine()
         if ctx.last_price_sol > 0:
             ctx.engine.add(
@@ -216,7 +204,6 @@ class SniperBurstRuntime(PumpBurstRuntime):
 
     @staticmethod
     def _restored_curve_state(position: Position) -> tuple[int, int, float]:
-        """Recover enough persisted curve state to unwind PAPER positions."""
         metadata = position.metadata or {}
         virtual_sol = int(
             metadata.get("last_virtual_sol_reserves")
@@ -315,7 +302,6 @@ class SniperBurstRuntime(PumpBurstRuntime):
             raise
 
     async def _evaluate_exit(self, ctx: TokenContext, position: Position, now_mono: int) -> None:
-        """Scalp exit policy for LEGACY_BURST only."""
         if ctx.pending_exit is not None or ctx.exit_in_flight or ctx.last_price_sol <= 0:
             return
         try:
@@ -443,7 +429,6 @@ class SniperBurstRuntime(PumpBurstRuntime):
             )
 
     async def _watchdog(self) -> None:
-        """10ms sniper cleanup and exit execution with per-token isolation."""
         try:
             while not self._stopping:
                 await asyncio.sleep(self.WATCHDOG_INTERVAL_SECONDS)
