@@ -9,6 +9,8 @@ def test_first_price_health_policy_reports_only_active_guards(monkeypatch) -> No
     assert main._runtime_policy() == {
         "runtime": "FIRST_PRICE_SCALP",
         "entry_policy": "FIRST_VALID_PRICE",
+        "entry_basis": "POST_LAUNCH_TRANSACTION_FINAL_CURVE",
+        "entry_guard_enabled": False,
         "scalp_seconds": 5.0,
         "entry_market_filters": False,
         "early_exit_filters": False,
