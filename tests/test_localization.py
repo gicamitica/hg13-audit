@@ -9,10 +9,12 @@ def test_dashboard_translation_is_english_only_for_visible_labels() -> None:
     source = """
     <html lang="ro">
     <div>București</div>
+    <div>Migration sniper · Pump.fun + Meteora · PAPER</div>
     <div>MIGRĂRI DETECTATE</div>
     <div>CANDIDAȚI BUY</div>
     <div>RESPINSE</div>
     <div>POZIȚII DESCHISE PAPER</div>
+    <div>ExitGuard PROFIT / LOSS STALL</div>
     <div>ISTORIC TRADING</div>
     <div>Rată de succes</div>
     <div>Nicio poziție PAPER deschisă.</div>
@@ -24,28 +26,45 @@ def test_dashboard_translation_is_english_only_for_visible_labels() -> None:
 
     assert '<html lang="en">' in translated
     assert "Bucharest" in translated
-    assert "DETECTED MIGRATIONS" in translated
+    assert "Launch sniper · Pump.fun · PAPER" in translated
+    assert "LIVE LAUNCHES" in translated
     assert "BUY CANDIDATES" in translated
     assert "REJECTED" in translated
     assert "OPEN PAPER POSITIONS" in translated
+    assert "SNIPER EXIT · 6% STOP / 3% TRAIL / 20s MAX" in translated
     assert "TRADING HISTORY" in translated
     assert "Win Rate" in translated
     assert "No open PAPER positions." in translated
     assert "No closed PAPER trades yet." in translated
     assert "toLocaleTimeString('en-GB')" in translated
 
-    for romanian in (
+    for stale_label in (
         "București",
+        "Migration sniper · Pump.fun + Meteora · PAPER",
         "MIGRĂRI DETECTATE",
         "CANDIDAȚI BUY",
         "RESPINSE",
         "POZIȚII DESCHISE PAPER",
+        "ExitGuard PROFIT / LOSS STALL",
         "ISTORIC TRADING",
         "Rată de succes",
         "Nicio poziție PAPER deschisă.",
         "Niciun trade PAPER închis încă.",
     ):
-        assert romanian not in translated
+        assert stale_label not in translated
+
+
+def test_dashboard_translation_uses_usd_trade_size_for_sniper() -> None:
+    source = """
+    renderGuard(d.exit_guard_enabled);
+    document.getElementById('size').textContent=`${Number(d.buy_amount_sol||0).toFixed(3)} SOL`;
+    """
+
+    translated = translate_dashboard_html(source)
+
+    assert "renderGuard(d.strategy==='LEGACY_BURST'?true:d.exit_guard_enabled);" in translated
+    assert "document.getElementById('size').textContent=money(d.trade_size_usd);" in translated
+    assert "buy_amount_sol" not in translated
 
 
 def test_dashboard_translation_hardens_refresh_rendering() -> None:
