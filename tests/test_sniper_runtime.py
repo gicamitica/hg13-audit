@@ -3,7 +3,7 @@ from types import SimpleNamespace
 from pumpburst.models import Decision, MomentumState
 from pumpburst.momentum import MomentumResult
 from pumpburst.runtime import PendingEntry, TokenContext
-from pumpburst.sniper_runtime import SniperBurstRuntime
+from pumpburst.sniper_runtime import SniperBurstRuntime, SniperPumpLogsListener
 from pumpburst.timeutil import now_utc
 
 
@@ -71,8 +71,28 @@ def test_sniper_deadline_comes_from_burst_engine():
     assert SniperBurstRuntime._sniper_window_expired(ctx, 2500) is True
 
 
-def test_sniper_watchdog_runs_at_fifty_milliseconds():
-    assert SniperBurstRuntime.WATCHDOG_INTERVAL_SECONDS == 0.05
+def test_sniper_watchdog_runs_at_ten_milliseconds():
+    assert SniperBurstRuntime.WATCHDOG_INTERVAL_SECONDS == 0.01
+
+
+def test_sniper_uses_processed_logs():
+    assert SniperPumpLogsListener.COMMITMENT == "processed"
+
+
+def test_sniper_scalp_policy_is_short_and_profit_first():
+    assert SniperBurstRuntime.EXIT_LATENCY_MS == 25
+    assert SniperBurstRuntime.TAKE_PROFIT_PCT == 10.0
+    assert SniperBurstRuntime.TRAILING_ACTIVATION_PCT == 8.0
+    assert SniperBurstRuntime.TRAILING_DRAWDOWN_PCT == 2.5
+    assert SniperBurstRuntime.MAX_HOLD_SECONDS == 5.0
+
+
+def test_take_profit_does_not_fire_below_target():
+    assert SniperBurstRuntime._take_profit_reason(100.0, 109.99) is None
+
+
+def test_take_profit_fires_at_target():
+    assert SniperBurstRuntime._take_profit_reason(100.0, 110.0) == "take profit +10.00%"
 
 
 def test_restart_recovery_restores_persisted_curve_state():
