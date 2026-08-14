@@ -232,7 +232,7 @@ def localize_payload(value: Any, *, key: str | None = None) -> Any:
     if isinstance(value, dict):
         return {item_key: localize_payload(item, key=item_key) for item_key, item in value.items()}
     if isinstance(value, list):
-        return [localize_payload(item, key=key) for item_key, item in value.items()]
+        return [localize_payload(item, key=key) for item in value]
     if isinstance(value, str) and key in _LOCALIZED_KEYS:
         return to_english_text(value)
     return value
