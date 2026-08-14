@@ -48,6 +48,21 @@ def test_dashboard_translation_is_english_only_for_visible_labels() -> None:
         assert romanian not in translated
 
 
+def test_dashboard_translation_hardens_refresh_rendering() -> None:
+    source = """
+    document.getElementById('sideEquity').textContent=money(f.equity_usd);
+    }catch(e){document.getElementById('clock').textContent='API offline'}
+    """
+
+    translated = translate_dashboard_html(source)
+
+    assert "const sideEquityEl=document.getElementById('sideEquity')" in translated
+    assert "if(sideEquityEl)sideEquityEl.textContent=money(f.equity_usd)" in translated
+    assert "console.error('PumpBurst refresh failed',e)" in translated
+    assert "Dashboard error" in translated
+    assert "API offline" not in translated
+
+
 def test_runtime_message_translation_preserves_numbers() -> None:
     assert to_english_text("creator/dev indisponibil") == "creator/dev unavailable"
     assert (
