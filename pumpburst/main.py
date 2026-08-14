@@ -49,6 +49,8 @@ def _runtime_policy() -> dict:
         return {
             "runtime": "FIRST_PRICE_SCALP",
             "entry_policy": "FIRST_VALID_PRICE",
+            "entry_basis": "POST_LAUNCH_TRANSACTION_FINAL_CURVE",
+            "entry_guard_enabled": False,
             "scalp_seconds": pump_runtime.SCALP_SECONDS,
             "entry_market_filters": False,
             "early_exit_filters": False,
@@ -57,6 +59,8 @@ def _runtime_policy() -> dict:
     return {
         "runtime": type(pump_runtime).__name__,
         "entry_policy": settings.strategy,
+        "entry_basis": None,
+        "entry_guard_enabled": settings.strategy == "LEGACY_BURST",
         "scalp_seconds": None,
         "entry_market_filters": True,
         "early_exit_filters": True,
@@ -103,10 +107,14 @@ async def startup() -> None:
     if settings.market_feed_enabled:
         await pump_runtime.start()
         if settings.strategy == "LEGACY_BURST":
-            entry_guard_task = asyncio.create_task(
-                run_pending_entry_guard(pump_runtime),
-                name="pumpburst-entry-guard",
-            )
+            # FIRST_PRICE_SCALP executes immediately from the first defensible
+            # post-launch curve state. The old pending-entry expiry guard belonged
+            # to the momentum strategy and must not cancel these entries.
+            if not isinstance(pump_runtime, FirstPriceScalpRuntime):
+                entry_guard_task = asyncio.create_task(
+                    run_pending_entry_guard(pump_runtime),
+                    name="pumpburst-entry-guard",
+                )
             position_guard_task = asyncio.create_task(
                 run_position_guard(pump_runtime),
                 name="pumpburst-position-guard",
