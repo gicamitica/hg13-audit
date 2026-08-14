@@ -52,6 +52,7 @@ def _runtime_policy() -> dict:
             "scalp_seconds": pump_runtime.SCALP_SECONDS,
             "entry_market_filters": False,
             "early_exit_filters": False,
+            "fixed_scalp_enabled": True,
         }
     return {
         "runtime": type(pump_runtime).__name__,
@@ -59,6 +60,25 @@ def _runtime_policy() -> dict:
         "scalp_seconds": None,
         "entry_market_filters": True,
         "early_exit_filters": True,
+        "fixed_scalp_enabled": False,
+    }
+
+
+def _active_guard_flags() -> dict:
+    """Expose guards that are actually active in the selected runtime.
+
+    FIRST_PRICE_SCALP intentionally bypasses the migration holder/exit guards.
+    Keeping their configured values in health/dashboard would incorrectly suggest
+    that they can block first-price entry or close a position before the fixed 5s.
+    """
+    if isinstance(pump_runtime, FirstPriceScalpRuntime):
+        return {
+            "holder_guard_enabled": False,
+            "exit_guard_enabled": False,
+        }
+    return {
+        "holder_guard_enabled": settings.holder_guard_enabled,
+        "exit_guard_enabled": settings.exit_guard_enabled,
     }
 
 
@@ -131,8 +151,7 @@ async def health() -> dict:
         "feed_status": runtime_state.feed_status,
         "feed_error": to_english_text(runtime_state.feed_error),
         "trading": trading_control.as_json(),
-        "holder_guard_enabled": settings.holder_guard_enabled,
-        "exit_guard_enabled": settings.exit_guard_enabled,
+        **_active_guard_flags(),
         "live_execution_enabled": False,
         **_runtime_policy(),
     }
@@ -143,8 +162,7 @@ async def api_dashboard() -> dict:
     payload = runtime_state.dashboard()
     _add_icon_urls(payload)
     payload["trading"] = trading_control.as_json()
-    payload["holder_guard_enabled"] = settings.holder_guard_enabled
-    payload["exit_guard_enabled"] = settings.exit_guard_enabled
+    payload.update(_active_guard_flags())
     payload.update(_runtime_policy())
     return localize_payload(payload)
 
