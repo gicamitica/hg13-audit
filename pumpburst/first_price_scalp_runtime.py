@@ -91,16 +91,18 @@ class FirstPriceScalpRuntime(SniperBurstRuntime):
     the feed remains live. The BUY fill uses the newest curve state observed at
     that execution moment rather than preserving the earlier launch price.
 
-    The five-second hold starts from the simulated BUY fill. At +5.0s a SELL is
-    signalled, then another execution/inclusion interval is modelled before the
-    SELL fill uses the newest observed curve state. No take-profit, trailing exit,
+    The five-second hold starts from the simulated BUY fill. At +5.0s the SELL is
+    filled from the newest observed curve state. No additional exit delay is added
+    beyond the fixed five-second strategy horizon. No take-profit, trailing exit,
     momentum exit, hard stop or stale-market exit is active.
     """
 
-    # One conservative Solana/Pump execution interval. This is deliberately not a
-    # market filter; it models time between signal and a transaction landing.
+    # BUY models one conservative Solana/Pump execution interval. This is not a
+    # market filter; it models time between launch signal and a transaction landing.
+    # The strategy itself remains BUY -> fixed 5.0s hold -> SELL, so exit fill does
+    # not extend the holding period beyond that horizon.
     ENTRY_LATENCY_MS = 500
-    EXIT_LATENCY_MS = 500
+    EXIT_LATENCY_MS = 0
     SCALP_SECONDS = 5.0
     MAX_HOLD_SECONDS = SCALP_SECONDS
     NO_PRICE_GC_MS = 60_000
@@ -485,7 +487,7 @@ class FirstPriceScalpRuntime(SniperBurstRuntime):
                 self.state.upsert_launch(ctx.view)
 
     async def _evaluate_exit(self, ctx: TokenContext, position: Position, now_mono: int) -> None:
-        """Signal SELL at +5s; fill only after simulated execution latency."""
+        """Fill SELL at the fixed +5s strategy horizon."""
         if ctx.pending_exit is not None or ctx.exit_in_flight:
             return
         hold_seconds = self._hold_seconds(position, now_mono)
@@ -505,14 +507,14 @@ class FirstPriceScalpRuntime(SniperBurstRuntime):
 
         ctx.pending_exit = PendingExit(
             signal_mono_ms=now_mono,
-            target_mono_ms=now_mono + self.EXIT_LATENCY_MS,
+            target_mono_ms=now_mono,
             reason=reason,
             signal_price_usd=current_price_usd,
             signal_return_pct=signal_return_pct,
         )
 
     async def _execute_exit(self, ctx: TokenContext, now_mono: int) -> None:
-        """Fill PAPER SELL from the newest curve state after SELL latency."""
+        """Fill PAPER SELL from the newest curve state at the 5s horizon."""
         if ctx.exit_in_flight:
             return
         pending = ctx.pending_exit
@@ -562,7 +564,7 @@ class FirstPriceScalpRuntime(SniperBurstRuntime):
                 slippage_bps=impact_bps,
                 latency_ms=actual_latency,
                 metadata={
-                    "paper_fill_basis": "CURRENT_CURVE_AFTER_EXECUTION_LATENCY",
+                    "paper_fill_basis": "CURRENT_CURVE_AT_FIXED_5S_HORIZON",
                     "exit_latency_target_ms": self.EXIT_LATENCY_MS,
                     "signal_price_usd": pending.signal_price_usd,
                     "signal_return_pct": pending.signal_return_pct,
@@ -581,7 +583,7 @@ class FirstPriceScalpRuntime(SniperBurstRuntime):
             ctx.pending_exit = None
             if ctx.view is not None:
                 ctx.view.reason = (
-                    f"PAPER SELL {pending.reason} + {actual_latency}ms fill latency | "
+                    f"PAPER SELL {pending.reason} | hold {actual_hold_ms or 0}ms | "
                     f"P&L {trade.pnl_usd:+.2f} USD ({trade.return_pct:+.2f}%)"
                 )
                 self.state.upsert_launch(ctx.view)
