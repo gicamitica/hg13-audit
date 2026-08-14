@@ -11,19 +11,19 @@ from .control import trading_control
 from .dashboard_en import DASHBOARD_HTML_EN
 from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
+from .first_price_scalp_runtime import FirstPriceScalpRuntime
 from .hardened_migration_runtime import HardenedMigrationRuntime
 from .localization import localize_payload, to_english_text
 from .position_guard import run_position_guard
-from .sniper_runtime import SniperBurstRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
 from .token_icons import token_icon_resolver
 
-app = FastAPI(title="PumpBurst", version="0.3.0")
+app = FastAPI(title="PumpBurst", version="0.4.0")
 pump_runtime = (
     HardenedMigrationRuntime(runtime_state)
     if settings.strategy == "TRANSCRIPT_MIGRATION"
-    else SniperBurstRuntime(runtime_state)
+    else FirstPriceScalpRuntime(runtime_state)
 )
 store: SQLiteStore | None = None
 entry_guard_task: asyncio.Task | None = None
@@ -42,6 +42,24 @@ def _add_icon_urls(payload: dict) -> None:
             mint = str(row.get("mint") or "").strip()
             if mint:
                 row["icon_url"] = f"/api/token-icon/{mint}"
+
+
+def _runtime_policy() -> dict:
+    if isinstance(pump_runtime, FirstPriceScalpRuntime):
+        return {
+            "runtime": "FIRST_PRICE_SCALP",
+            "entry_policy": "FIRST_VALID_PRICE",
+            "scalp_seconds": pump_runtime.SCALP_SECONDS,
+            "entry_market_filters": False,
+            "early_exit_filters": False,
+        }
+    return {
+        "runtime": type(pump_runtime).__name__,
+        "entry_policy": settings.strategy,
+        "scalp_seconds": None,
+        "entry_market_filters": True,
+        "early_exit_filters": True,
+    }
 
 
 @app.on_event("startup")
@@ -116,6 +134,7 @@ async def health() -> dict:
         "holder_guard_enabled": settings.holder_guard_enabled,
         "exit_guard_enabled": settings.exit_guard_enabled,
         "live_execution_enabled": False,
+        **_runtime_policy(),
     }
 
 
@@ -126,6 +145,7 @@ async def api_dashboard() -> dict:
     payload["trading"] = trading_control.as_json()
     payload["holder_guard_enabled"] = settings.holder_guard_enabled
     payload["exit_guard_enabled"] = settings.exit_guard_enabled
+    payload.update(_runtime_policy())
     return localize_payload(payload)
 
 
