@@ -41,6 +41,14 @@ _DASHBOARD_REPLACEMENTS: tuple[tuple[str, str], ...] = (
         "SELL PAPER 100% din această poziție?",
         "SELL 100% of this PAPER position?",
     ),
+    (
+        "document.getElementById('sideEquity').textContent=money(f.equity_usd);",
+        "const sideEquityEl=document.getElementById('sideEquity');if(sideEquityEl)sideEquityEl.textContent=money(f.equity_usd);",
+    ),
+    (
+        "}catch(e){document.getElementById('clock').textContent='API offline'}",
+        "}catch(e){console.error('PumpBurst refresh failed',e);const clockEl=document.getElementById('clock');if(clockEl)clockEl.textContent='Dashboard error'}",
+    ),
 )
 
 _TEXT_REPLACEMENTS: tuple[tuple[str, str], ...] = (
