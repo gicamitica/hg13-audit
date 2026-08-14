@@ -13,7 +13,7 @@ from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
 from .hardened_migration_runtime import HardenedMigrationRuntime
 from .localization import localize_payload, to_english_text
-from .runtime import PumpBurstRuntime
+from .sniper_runtime import SniperBurstRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
 from .token_icons import token_icon_resolver
@@ -22,7 +22,7 @@ app = FastAPI(title="PumpBurst", version="0.3.0")
 pump_runtime = (
     HardenedMigrationRuntime(runtime_state)
     if settings.strategy == "TRANSCRIPT_MIGRATION"
-    else PumpBurstRuntime(runtime_state)
+    else SniperBurstRuntime(runtime_state)
 )
 store: SQLiteStore | None = None
 entry_guard_task: asyncio.Task | None = None
