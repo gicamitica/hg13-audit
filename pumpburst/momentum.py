@@ -92,8 +92,11 @@ class BurstEngine:
         buy_sell_ratio = self._buy_sell_ratio(buy_rate, sell_rate)
         velocity = price_change / duration_s
 
+        # Three samples are sufficient to measure acceleration: Create -> trade 1
+        # gives the first segment velocity and trade 1 -> trade 2 gives the second.
+        # This keeps launch entry early instead of waiting for a third post-Create trade.
         acceleration = 0.0
-        if len(self.samples) >= 4:
+        if len(self.samples) >= 3:
             mid = self.samples[len(self.samples) // 2]
             left_s = max((mid.elapsed_ms - first.elapsed_ms) / 1000, 0.001)
             right_s = max((last.elapsed_ms - mid.elapsed_ms) / 1000, 0.001)
@@ -111,8 +114,6 @@ class BurstEngine:
             price_acceleration_pct_s2=acceleration,
         )
 
-        # Sniper deadline is absolute: a token can never become a new BUY after
-        # the first four seconds, even if a strong move starts later.
         if last.elapsed_ms > self.max_age_ms:
             self._qualifying_streak = 0
             return MomentumResult(
