@@ -13,6 +13,7 @@ from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
 from .hardened_migration_runtime import HardenedMigrationRuntime
 from .localization import localize_payload, to_english_text
+from .position_guard import run_position_guard
 from .sniper_runtime import SniperBurstRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
@@ -26,6 +27,7 @@ pump_runtime = (
 )
 store: SQLiteStore | None = None
 entry_guard_task: asyncio.Task | None = None
+position_guard_task: asyncio.Task | None = None
 
 
 def _add_icon_urls(payload: dict) -> None:
@@ -44,7 +46,7 @@ def _add_icon_urls(payload: dict) -> None:
 
 @app.on_event("startup")
 async def startup() -> None:
-    global store, entry_guard_task
+    global store, entry_guard_task, position_guard_task
     # Every process restart begins PAUSED; feeds/exits may still stay online.
     trading_control.stop()
     store = SQLiteStore(settings.db_path)
@@ -67,17 +69,26 @@ async def startup() -> None:
                 run_pending_entry_guard(pump_runtime),
                 name="pumpburst-entry-guard",
             )
+            position_guard_task = asyncio.create_task(
+                run_position_guard(pump_runtime),
+                name="pumpburst-position-guard",
+            )
     else:
         runtime_state.set_feed_status("disabled", None)
 
 
 @app.on_event("shutdown")
 async def shutdown() -> None:
-    global entry_guard_task
-    if entry_guard_task is not None:
-        entry_guard_task.cancel()
-        await asyncio.gather(entry_guard_task, return_exceptions=True)
-        entry_guard_task = None
+    global entry_guard_task, position_guard_task
+    for task in (entry_guard_task, position_guard_task):
+        if task is not None:
+            task.cancel()
+    await asyncio.gather(
+        *(task for task in (entry_guard_task, position_guard_task) if task is not None),
+        return_exceptions=True,
+    )
+    entry_guard_task = None
+    position_guard_task = None
     if settings.mode == "PAPER" and not settings.demo and settings.market_feed_enabled:
         await pump_runtime.stop()
     await token_icon_resolver.close()
