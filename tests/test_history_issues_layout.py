@@ -17,9 +17,9 @@ def test_history_merges_execution_issues_and_expands_results() -> None:
     assert "historyRows.total" in html
 
 
-def test_dashboard_uses_two_primary_cards_and_balanced_history_column() -> None:
+def test_dashboard_uses_two_primary_cards_and_equal_bottom_columns() -> None:
     html = translate_dashboard_html(DASHBOARD_HTML)
 
     assert "grid-template-columns:repeat(2,minmax(0,1fr))" in html
-    assert "grid-template-columns:minmax(360px,.95fr) minmax(0,1.45fr)" in html
+    assert "grid-template-columns:minmax(360px,.95fr) minmax(0,1.45fr)" not in html
     assert "#tradesWrap{max-height:520px}" in html
