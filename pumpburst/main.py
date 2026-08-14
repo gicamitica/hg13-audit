@@ -8,10 +8,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from .config import settings
 from .control import trading_control
-from .dashboard import DASHBOARD_HTML
+from .dashboard_en import DASHBOARD_HTML_EN
 from .demo import seed_demo
 from .entry_guard import run_pending_entry_guard
 from .hardened_migration_runtime import HardenedMigrationRuntime
+from .localization import localize_payload, to_english_text
 from .runtime import PumpBurstRuntime
 from .state import runtime_state
 from .storage import SQLiteStore
@@ -50,7 +51,7 @@ async def startup() -> None:
     runtime_state.attach_store(store)
 
     if settings.mode != "PAPER":
-        runtime_state.set_feed_status("blocked", "LIVE execution rămâne dezactivat")
+        runtime_state.set_feed_status("blocked", "LIVE execution remains disabled")
         return
 
     if settings.demo:
@@ -86,7 +87,7 @@ async def shutdown() -> None:
 
 @app.get("/", response_class=HTMLResponse)
 def dashboard() -> str:
-    return DASHBOARD_HTML
+    return DASHBOARD_HTML_EN
 
 
 @app.get("/health")
@@ -99,7 +100,7 @@ async def health() -> dict:
         "timezone": settings.display_timezone,
         "market_feed_enabled": settings.market_feed_enabled,
         "feed_status": runtime_state.feed_status,
-        "feed_error": runtime_state.feed_error,
+        "feed_error": to_english_text(runtime_state.feed_error),
         "trading": trading_control.as_json(),
         "holder_guard_enabled": settings.holder_guard_enabled,
         "exit_guard_enabled": settings.exit_guard_enabled,
@@ -114,7 +115,7 @@ async def api_dashboard() -> dict:
     payload["trading"] = trading_control.as_json()
     payload["holder_guard_enabled"] = settings.holder_guard_enabled
     payload["exit_guard_enabled"] = settings.exit_guard_enabled
-    return payload
+    return localize_payload(payload)
 
 
 @app.get("/api/token-icon/{mint}")
@@ -146,14 +147,17 @@ async def control_stop() -> dict:
 @app.post("/api/positions/{position_id}/sell")
 async def manual_sell(position_id: str) -> dict:
     if settings.strategy != "TRANSCRIPT_MIGRATION":
-        raise HTTPException(status_code=400, detail="manual transcript SELL indisponibil în legacy mode")
+        raise HTTPException(
+            status_code=400,
+            detail="manual transcript SELL unavailable in legacy mode",
+        )
     try:
         trade = await pump_runtime.manual_sell(position_id)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=503, detail=f"SELL PAPER: {type(exc).__name__}: {exc}") from exc
-    return {"ok": True, "trade": trade}
+    return {"ok": True, "trade": localize_payload(trade)}
 
 
 def run() -> None:
