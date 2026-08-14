@@ -19,7 +19,7 @@ _DASHBOARD_REPLACEMENTS: tuple[tuple[str, str], ...] = (
     ),
     (
         ".bottomgrid{display:grid;grid-template-columns:1.18fr 1fr;gap:10px;min-width:0}",
-        ".bottomgrid{display:grid;grid-template-columns:minmax(330px,.72fr) minmax(0,1.7fr);gap:10px;min-width:0}",
+        ".bottomgrid{display:grid;grid-template-columns:minmax(360px,.95fr) minmax(0,1.45fr);gap:10px;min-width:0}",
     ),
     (
         ".scroll{overflow:auto;max-width:100%}",
