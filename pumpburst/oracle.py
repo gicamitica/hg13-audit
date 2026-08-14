@@ -14,6 +14,21 @@ class SolUsdOracle:
         self._fetched_mono = 0.0
         self._lock = asyncio.Lock()
 
+    def cache_age_seconds(self) -> float | None:
+        if self._price is None or self._fetched_mono <= 0:
+            return None
+        return max(0.0, time.monotonic() - self._fetched_mono)
+
+    def cached_price(self, *, max_age_seconds: float | None = None) -> float | None:
+        """Return a recent in-memory price without performing network I/O."""
+        if self._price is None:
+            return None
+        max_age = settings.sol_usd_cache_seconds if max_age_seconds is None else max_age_seconds
+        age = self.cache_age_seconds()
+        if age is None or age > max_age:
+            return None
+        return self._price
+
     async def price(self) -> float:
         now = time.monotonic()
         if self._price is not None and now - self._fetched_mono < settings.sol_usd_cache_seconds:
