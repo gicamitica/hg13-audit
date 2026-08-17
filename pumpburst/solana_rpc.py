@@ -4,6 +4,8 @@ import asyncio
 import base64
 import struct
 import time
+
+import base58
 from dataclasses import dataclass
 
 import httpx
@@ -246,6 +248,61 @@ class SolanaRpcClient:
         return None
 
     @staticmethod
+    def _pump_creator_from_creation(transaction: dict, mint: str) -> str | None:
+        """Decode creator directly from Pump create instruction args.
+
+        Official Pump create Borsh layout:
+          discriminator[8] + name:string + symbol:string + uri:string + creator:pubkey
+        The creator can differ from the transaction signer, so signer is not
+        authoritative for modern Pump.fun creations.
+        """
+        discriminator = bytes([24, 30, 200, 40, 5, 28, 7, 119])
+        message = ((transaction.get("transaction") or {}).get("message") or {})
+
+        for instruction in message.get("instructions") or []:
+            if not isinstance(instruction, dict):
+                continue
+            if str(instruction.get("programId") or "") != settings.pump_program_id:
+                continue
+
+            accounts = instruction.get("accounts") or []
+            if not accounts or str(accounts[0]) != mint:
+                continue
+
+            encoded = instruction.get("data")
+            if not isinstance(encoded, str) or not encoded:
+                continue
+
+            try:
+                raw = base58.b58decode(encoded)
+            except Exception:
+                continue
+
+            if not raw.startswith(discriminator):
+                continue
+
+            offset = len(discriminator)
+            try:
+                # name, symbol, uri are Borsh strings: u32 length + bytes
+                for _ in range(3):
+                    if offset + 4 > len(raw):
+                        raise ValueError("Pump create string length missing")
+                    length = struct.unpack_from("<I", raw, offset)[0]
+                    offset += 4
+                    if length > 100_000 or offset + length > len(raw):
+                        raise ValueError("Pump create string invalid")
+                    offset += length
+
+                if offset + 32 > len(raw):
+                    continue
+
+                return str(Pubkey.from_bytes(raw[offset:offset + 32]))
+            except Exception:
+                continue
+
+        return None
+
+    @staticmethod
     def _meteora_creator_from_creation(transaction: dict, mint: str) -> str | None:
         """Decode DBC initialize account order: creator=2, base_mint=3.
 
@@ -274,7 +331,10 @@ class SolanaRpcClient:
         # Walk newest -> oldest in provider-safe pages. If we cannot reach the
         # creation region within the bounded scan, return None and fail closed.
         page_size = min(settings.dev_history_page_size, 100)
-        max_pages = 5
+        # Pump.fun tokens can accumulate >500 transactions before migration.
+        # This fallback runs only when the PumpPortal creator hint is missing.
+        # Keep provider-safe 100-signature pages, but search up to 2,000 tx.
+        max_pages = 20
         before: str | None = None
         oldest_page: list[dict] = []
         reached_oldest = False
@@ -308,6 +368,8 @@ class SolanaRpcClient:
             if not transaction or not self._is_creation(transaction):
                 continue
             creator = self._meteora_creator_from_creation(transaction, mint)
+            if not creator:
+                creator = self._pump_creator_from_creation(transaction, mint)
             if not creator:
                 creator = self._first_signer(transaction)
             if creator:

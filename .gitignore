@@ -6,3 +6,6 @@ __pycache__/
 *.sqlite3
 *.db
 .DS_Store
+data/
+secrets/
+*.sqlite3
