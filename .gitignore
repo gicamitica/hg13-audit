@@ -9,3 +9,7 @@ __pycache__/
 data/
 secrets/
 *.sqlite3
+.env*
+!.env.example
+*.bak*
+pumpburst.egg-info/
